@@ -21,6 +21,15 @@
       "status": "experimental"
     },
     {
+      "id": "conduct-checkpoint-endorsement",
+      "name": "Conduct checkpoint endorsement",
+      "desc": "Domain-separated canonical checkpoint digest and strict Ed25519 quorum verification against a caller-pinned roster, threshold and context. Does not establish principal issuance, hardware evidence or network finality.",
+      "kind": "toolkit",
+      "paths": ["packages/conduct/src/checkpoint.ts", "packages/conduct/tests/checkpoint.test.ts"],
+      "consumes": ["conduct-mandate"],
+      "status": "experimental"
+    },
+    {
       "id": "conduct-predicate-compiler",
       "name": "Conduct predicate compiler",
       "desc": "Root-bound mandate compiler emitting a golden-fixture-pinned 12-slot predicate ABI with uint64 action and prior-spend validation. Circuit proof generation and authentication of witness membership/spend are separate obligations.",
@@ -68,7 +77,9 @@
         "packages/midnight-prover/scripts/conduct",
         "packages/midnight-prover/tests/conduct",
         "packages/midnight-prover/vitest.conduct.config.mts",
-        "packages/midnight-prover/bench/conduct"
+        "packages/midnight-prover/bench/conduct",
+        "packages/midnight-prover/onchain/conduct-v1",
+        "packages/midnight-prover/tests/conduct-replay.integration.ts"
       ],
       "consumes": ["conduct-mandate", "conduct-predicate-compiler", "conduct-guard", "process-trace", "compactc-toolchain", "midnight-prover"],
       "status": "experimental"

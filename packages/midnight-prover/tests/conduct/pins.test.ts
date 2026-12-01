@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join, relative, resolve } from "node:path";
 import { describe, expect, it } from "vitest";
+import { REPLAY_V1_CLASSES } from "../../scripts/conduct/template.mjs";
 import { unitDir } from "./harness.js";
 
 interface CircuitPin { zkirSha256: string; k: number; rows: number; ops: Record<string, number> }
@@ -23,20 +24,21 @@ describe("conduct circuit pins", () => {
   it("pin the SHA-256 of every conduct circuit source", () => {
     const sources = readdirSync(join(pkg, "circuits/conduct"), { recursive: true, encoding: "utf8" })
       .filter(name => /^(?!pins\.json$).*\.(compact|json)$/.test(name)).map(name => `circuits/conduct/${name}`).sort();
-    expect(sources.length).toBeGreaterThan(0);
+    sources.push("onchain/conduct-v1/state.compact");
     expect(Object.keys(pins().sources)).toEqual(sources);
     for (const path of sources) expect(pins().sources[path], path).toBe(sha256(path));
   });
 
-  it("pin exactly the predicate, openings and steps units, and one provable circuit per verdict and compiled class", () => {
+  it("pin exactly the predicate, openings, steps and replay units, and one provable circuit per verdict and compiled class", () => {
     const { openings: { events, mandates }, steps } = JSON.parse(readFileSync(join(pkg, "circuits/conduct/classes.json"), "utf8"));
-    expect(Object.keys(pins().units)).toEqual(["predicate", "openings", "steps"]);
+    expect(Object.keys(pins().units)).toEqual(["predicate", "openings", "steps", "replay"]);
     expect(Object.keys(pins().units.predicate!.circuits)).toEqual(["check_verdict"]);
     expect(Object.keys(pins().units.openings!.circuits)).toEqual([...Object.keys(events), ...Object.keys(mandates)].sort());
     expect(Object.keys(pins().units.steps!.circuits)).toEqual(Object.keys(steps).sort());
+    expect(Object.keys(pins().units.replay!.circuits)).toEqual([...REPLAY_V1_CLASSES].sort());
   });
 
-  it.each(["predicate", "openings", "steps"])("the compiled %s unit under test carries the pinned ZKIR", unit => {
+  it.each(["predicate", "openings", "steps", "replay"])("the compiled %s unit under test carries the pinned ZKIR", unit => {
     for (const [name, pin] of Object.entries(pins().units[unit]!.circuits)) {
       const ir = relative(pkg, join(unitDir(unit), `zkir/${name}.zkir`));
       expect(existsSync(join(pkg, ir)), "conduct circuits not compiled: run pnpm --filter @fluxpointstudios/orynq-sdk-midnight-prover build:conduct").toBe(true);

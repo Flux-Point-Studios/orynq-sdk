@@ -85,3 +85,6 @@ export type { GuardHistory, GuardLogHead } from "./log.js";
 export { GuardConfigError, MandateGuard } from "./guard.js";
 export type { GuardConfig, GuardEventSink } from "./guard.js";
 export type { DenialReason, GuardDecision } from "./verdict.js";
+
+export { conductCheckpointDigest, verifyConductCheckpoint } from "./checkpoint.js";
+export type { ConductCheckpointV1, ConductCheckpointTrust, ConductCheckpointSignature } from "./checkpoint.js";

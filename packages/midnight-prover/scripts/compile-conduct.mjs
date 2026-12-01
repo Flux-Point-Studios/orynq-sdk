@@ -1,5 +1,5 @@
 // Compiles the conduct circuits into the gitignored conduct-managed/ and pins their deterministic outputs.
-//   node scripts/compile-conduct.mjs --write|--check [--units predicate,openings,steps,mutants,reference]
+//   node scripts/compile-conduct.mjs --write|--check [--units predicate,openings,steps,replay,mutants,reference]
 //   node scripts/compile-conduct.mjs --write|--check --units bench[:group][,bench:group...]
 // Build-order rule: node builtins and scripts/conduct only, so the script runs from the files the npm package ships,
 // with no workspace build. The bench groups are opt-in: they read bench/conduct, which the package does not ship, and
@@ -11,14 +11,14 @@ import { availableParallelism, tmpdir } from "node:os";
 import { dirname, join, relative, resolve } from "node:path";
 import { isDeepStrictEqual, promisify } from "node:util";
 import { fileURLToPath } from "node:url";
-import { emitOpenings, emitSteps } from "./conduct/template.mjs";
+import { emitOpenings, emitReplayV1, emitSteps } from "./conduct/template.mjs";
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const circuits = join(root, "circuits/conduct");
 const reference = join(circuits, "reference");
 const managed = join(root, "conduct-managed");
 const pinsFile = join(circuits, "pins.json");
-const UNITS = ["predicate", "openings", "steps", "mutants", "reference"];
+const UNITS = ["predicate", "openings", "steps", "replay", "mutants", "reference"];
 // The sources each compiled unit is built from, its entry first.
 const UNIT_SOURCES = {
   predicate: ["predicate.compact", "verdict_core.compact"],
@@ -78,6 +78,7 @@ for (const { id, file, find, unit, zkir: marked } of mutants) {
 
 const sha256 = bytes => createHash("sha256").update(bytes).digest("hex");
 const sourcePaths = (await readdir(circuits, { recursive: true })).filter(name => /^(?!pins\.json$).*\.(compact|json)$/.test(name)).map(name => `circuits/conduct/${name}`);
+sourcePaths.push("onchain/conduct-v1/state.compact");
 const sources = {};
 for (const path of sourcePaths.sort()) sources[path] = sha256(await readFile(join(root, path)));
 
@@ -216,6 +217,21 @@ const build = {
   predicate: () => pinnedUnit("predicate"),
   openings: () => pinnedUnit("openings"),
   steps: () => pinnedUnit("steps"),
+  async replay() {
+    const out = join(managed, "replay");
+    const source = join(out, "source");
+    await rm(out, { recursive: true, force: true });
+    await mkdir(source, { recursive: true });
+    for (const name of ["gadgets.compact", "verdict_core.compact"]) {
+      await copyFile(join(circuits, name), join(source, name));
+    }
+    await copyFile(join(root, "onchain/conduct-v1/state.compact"), join(source, "state.compact"));
+    const entry = "replay.compact";
+    const generated = emitReplayV1();
+    await writeFile(join(source, entry), generated);
+    await compile(source, entry, out);
+    return { generatedSha256: sha256(generated), circuits: await mockCompile(out) };
+  },
   async mutants() {
     await rm(join(managed, "mutants"), { recursive: true, force: true });
     // A mutant keeps its edited sources in source/, which its source map names and the structure audit reads. The

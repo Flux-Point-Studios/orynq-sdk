@@ -415,6 +415,9 @@ importers:
       '@fluxpointstudios/orynq-sdk-process-trace':
         specifier: workspace:*
         version: link:../process-trace
+      '@noble/curves':
+        specifier: 1.9.7
+        version: 1.9.7
     devDependencies:
       fast-check:
         specifier: ^4.9.0

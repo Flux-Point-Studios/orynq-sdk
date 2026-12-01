@@ -104,10 +104,16 @@ The guard does not enforce `agentDid`, `approvedMeasurementSetRoot` or `disclosu
 
 `compileMandatePredicate(mandate, allowlists).buildArgs(action, priorSpent)` emits the ordered 12-slot `PREDICATE_LAYOUT`. `VERDICT` / `VERDICT_NAME` pin the eight verdict codes. `assetTag` uses the low 31 bytes of SHA-256, fitting below 2^248. The committed guard and predicate fixtures preserve boundary cases and precedence for future circuit parity checks.
 
-The compiler produces inputs; it does not prove compliance. Membership flags and prior spend remain witness inputs until a circuit binds them to authenticated state and exact committed event bytes. No circuit, checkpoint attestation, keeper, dispute or insurance settlement is included in this package.
+The compiler produces inputs; it does not prove compliance. Membership flags and prior spend remain witness inputs until a circuit binds them to authenticated state and exact committed event bytes. Circuit proofs, integrated checkpoint attestation, keeper operation, disputes and insurance settlement are separate integrations.
 
 ## Development and provenance
 
 From the workspace root, build the workspace dependencies (`pnpm --filter "@fluxpointstudios/orynq-sdk-conduct..." build`), then run `pnpm exec vitest run packages/conduct/tests`; the restart and composition suites run hosts as child processes that load the built dependencies. Build dependencies before `pnpm --filter @fluxpointstudios/orynq-sdk-conduct typecheck`. `pnpm --filter @fluxpointstudios/orynq-sdk-conduct test:mutations` runs every catalogued mutant against every conduct test, including the child-process suites, after the unmutated suite passes in the same isolated layout; pass mutant names to run a subset. Set `TMPDIR` to choose its evidence directory. Golden mandate bytes, action digests, guard verdicts, denial rule texts, log heads and predicate tuples are reviewed compatibility artifacts; update them only for a deliberate format change.
 
 Adapted from the Apache-2.0 mandate and guard packages in Flux Point Studios' proof-of-agent-conduct. This distribution modifies their namespace, schema version, trace integration and input/state handling. The package remains [Apache-2.0](LICENSE).
+
+## Experimental checkpoint endorsements
+
+`conductCheckpointDigest(checkpoint, trust)` builds the 32-byte SHA-256 digest of a versioned canonical CBOR array. An Ed25519 signer signs those bytes directly. `verifyConductCheckpoint(expected, trust, endorsements)` accepts distinct signatures from the pinned roster at or above the configured threshold. Provide the expected checkpoint and trust policy through your application's trust configuration. The digest covers the ordered checkpoint fields listed by `ConductCheckpointV1`, followed by the threshold and the lexicographically sorted raw public keys. The sequence is a uint64 and the commitments and digests are lowercase 32-byte hex.
+
+The verification covers the endorsed context and quorum. Application wiring must establish that the expected state is what finalized on the named network, authenticate the issued mandate and measurement, and obtain separate evidence for payment or egress effects.
