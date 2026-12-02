@@ -8,7 +8,7 @@ import * as L8 from "@midnightntwrk/ledger-v8";
 import * as L9 from "@midnightntwrk/ledger-v9";
 import { describe, expect, it } from "vitest";
 import { endorseReplayCheckpoint, replayCursor, replayDeployState, type ReplayLedger } from "../../src/conduct-replay.js";
-import { endorse, endorsersFor, keyOf, OPERATOR, operatorSignature, PINNED_KEYS, readOf, ROSTER, SCHEDULE, signerOf, TRUST, type ReplayRead } from "./endorsing.js";
+import { endorse, endorsersFor, type FixtureKey, keyOf, OPERATOR, operatorSignature, PINNED_KEYS, readOf, ROSTER, SCHEDULE, signerOf, TRUST, type ReplayRead } from "./endorsing.js";
 import { loadUnit } from "./harness.js";
 import {
   deployReplay, deployState, genesisCheckpoint, OTHER_VERIFIER_KEY, REPLAY_FIXTURE_KEYS, replayBuild, tracedPayments, withFieldsOf, type ReplayDeployment,
@@ -539,6 +539,48 @@ describe("an endorser signs a replay checkpoint only when the deployment's initi
       expect(verifyConductCheckpointChain([link], closing)).toBe(false);
       expect(verifyConductCheckpointChain([link], rotation({}, ["ab".repeat(32)]))).toBe(true);
     });
+
+    // Keys kept across a rotation keep their claim stores: [A, B, C, D] 3-of-4 or [A, B, C] 2-of-3, rotated to [A, B, E] 2-of-3.
+    const [A, B, C, D, E] = [31, 32, 33, 34, 35].map(keyOf) as [FixtureKey, FixtureKey, FixtureKey, FixtureKey, FixtureKey];
+    const KEPT = { publicKeys: [A, B, E].map(k => k.publicKey), threshold: 2 };
+    async function twoHeights() {
+      const [o0, o1] = (await runCase(cumulative, 0)).map(e => stepOpeningOf(e, world)) as [StepOpening, StepOpening];
+      const d0 = await deployReplay(genesisCheckpoint(atomsOf(o0), [rootOf(o0)]));
+      d0.js(o0);
+      const c0 = checkpointOf(d0, 0n, CONDUCT_CHAIN_GENESIS_ROOT, CONDUCT_GENESIS_CURSOR);
+      return { d0, c0, ...(await successorOf(c0, o0, o1)) };
+    }
+    const repinned = (outgoing: ConductTrustSchedule, c0: ConductCheckpointV1): ConductTrustSchedule => [...outgoing, { trust: KEPT, anchors: anchorAt(c0), closed: [] }];
+
+    for (const [label, outgoing, keys] of [
+      ["F1 (a): two kept keys of a 3-of-4 roster whose other keys were lost", { publicKeys: [A, B, C, D].map(k => k.publicKey), threshold: 3 }, [A, B, C]],
+      ["F1 (b): no key lost, a 2-of-3 roster rotates one key", { publicKeys: [A, B, C].map(k => k.publicKey), threshold: 2 }, [A, B]],
+    ] as const) {
+      it(`${label}: kept keys that endorsed height 1 under the outgoing policy re-sign the identical body under the new one, and the chain continues`, async () => {
+        const { d0, c0, d: d1, c: c1 } = await twoHeights();
+        const old: ConductTrustSchedule = [{ trust: outgoing, anchors: {}, closed: [] }];
+        const signers = endorsersFor(world.mandate, old, keys);
+        const link0 = { checkpoint: c0, endorsements: await Promise.all(signers.map(e => endorse(build, e, c0, evidence(d0)))) };
+        // A and B endorse c1 under the outgoing policy; the rotation anchors c0.
+        const late = await Promise.all(signers.slice(0, 2).map(e => endorse(build, e, c1, evidence(d1, link0))));
+        const schedule = repinned(old, c0);
+        for (const e of signers) Object.assign(e, { trustSchedule: schedule });
+        const [eE] = endorsersFor(world.mandate, schedule, [E]);
+        // Old-policy signatures count for nothing under the new policy.
+        expect(verifyConductCheckpointChain([link0, { checkpoint: c1, endorsements: late }], schedule)).toBe(false);
+        const signed = await Promise.all([signers[0]!, signers[1]!, eE!].map(e => endorse(build, e, c1, evidence(d1, { checkpoint: c0, endorsements: [] }))));
+        expect(verifyConductCheckpointChain([link0, { checkpoint: c1, endorsements: signed }], schedule)).toBe(true);
+        expect(verifyConductCheckpointChain([link0, { checkpoint: c1, endorsements: [...late, signed[2]!] }], schedule)).toBe(false);
+        // F1-control: another body at the claimed position is still refused, before signing.
+        const relabelled = { ...c1, guardRunId: "endorse-replay-retry" };
+        for (const e of signers.slice(0, 2)) {
+          const before = e.signed;
+          await expect(endorse(build, e, relabelled, { ...evidence(d1, { checkpoint: c0, endorsements: [] }), operatorSignature: operatorSignature(relabelled) }))
+            .rejects.toThrow(/already endorsed another checkpoint at height 1/);
+          expect(e.signed).toBe(before);
+        }
+      });
+    }
 
     it("continues an anchored mandate under the new roster from exactly the anchored tip; a retired key and a wrong anchor are refused", async () => {
       const [o0, o1] = (await runCase(cumulative, 0)).map(e => stepOpeningOf(e, world)) as [StepOpening, StepOpening];

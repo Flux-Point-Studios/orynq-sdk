@@ -7,7 +7,7 @@ import * as L8 from "@midnightntwrk/ledger-v8";
 import * as L9 from "@midnightntwrk/ledger-v9";
 import { taggedLedger } from "@fluxpointstudios/orynq-sdk-anchors-midnight";
 import {
-  conductCheckpointDigest, conductCheckpointSigners, conductCursorsEqual, conductOperatorSigned, requireConductContinuation,
+  conductCheckpointBodyDigest, conductCheckpointDigest, conductCheckpointSigners, conductCursorsEqual, conductOperatorSigned, requireConductContinuation,
   conductVerifierKeysDigest, decodeMandate, encodeMandate, mandateAtomsCommitment, mandateCommitmentHex, snapshotBytes, snapshotConductCheckpoint,
   snapshotConductCursor, snapshotConductLink, snapshotConductSigner, snapshotConductTrustSchedule, snapshotList, snapshotRecord,
   type ConductCheckpointLink, type ConductCheckpointSignature, type ConductCheckpointV1, type ConductReplayCursor, type ConductSigner,
@@ -121,7 +121,7 @@ export function replayDeployState(ledger: ReplayLedger, build: ReplayBuild, chec
 /**
  * One roster key's signing side, with what it pins: the replay build's verifier keys digest, the trust schedule whose
  * current (last) epoch it endorses under (every endorser and verifier pins the identical schedule), and for each mandate
- * commitment it serves the operator's Ed25519 public key. Its claim records the whole endorsement digest at each position.
+ * commitment it serves the operator's Ed25519 public key. Its claim records the checkpoint's body digest at each position.
  */
 export interface ConductEndorser extends ConductSigner {
   readonly verifierKeysDigest: string;
@@ -226,10 +226,11 @@ function requireDeployment(checkpoint: ConductCheckpointV1, build: ReplayBuild, 
  * `replayDeployState` makes from the named mandate's atoms, the checkpoint's height, predecessor root and start cursor;
  * and the contract's current state holds the completed replay at the checkpoint's end with its maintenance counter at 0
  * and threshold at least 1. That initial state can sign no maintenance update, so every later state of the contract is
- * a proven call of a pinned circuit. Then it records the endorsement digest at the checkpoint's mandate and height,
- * refusing any other digest there (another root, or the same root under other labels or another deployment), and
- * signs: with a threshold above half the roster, two digests at one position reach a quorum only if at least
- * 2 * threshold - roster size endorsers sign both. A predecessor's quorum stands for its own continuity while fewer
+ * a proven call of a pinned circuit. Then it records the checkpoint's body digest (`conductCheckpointBodyDigest`) at its
+ * mandate and height, refusing any other body there (another root, or the same root under other labels or another
+ * deployment), and signs the endorsement digest under the current policy: with a threshold above half the roster, two
+ * bodies at one position reach a quorum only if at least 2 * threshold - roster size endorsers sign both. A key kept
+ * across a rotation re-signs the identical body under the new policy; its old-policy signature never counts under it. A predecessor's quorum stands for its own continuity while fewer
  * than `threshold` endorsers of the current roster misbehave.
  */
 export async function endorseReplayCheckpoint(
@@ -252,7 +253,9 @@ export async function endorseReplayCheckpoint(
   const keys = conductVerifierKeysDigest(replay.verifierKeys);
   if (keys !== pins.verifierKeysDigest || keys !== body.verifierKeysDigest) throw new Error("The replay build's verifier keys are not the pinned ones");
   requireDeployment(body, replay, read);
-  const recorded = Buffer.from(digest).toString("hex");
+  // The claim is the operator-authorized body, which no trust policy changes: a key kept across a rotation re-signs the
+  // identical body under the new policy, and refuses any other body at the position under any policy.
+  const recorded = Buffer.from(conductCheckpointBodyDigest(body)).toString("hex");
   if (await pins.claim(`${body.mandateCommitment}:${body.height}`, recorded) !== recorded) {
     throw new Error(`This key already endorsed another checkpoint at height ${body.height} of mandate ${body.mandateCommitment}`);
   }

@@ -1,7 +1,7 @@
 import { createPrivateKey, createPublicKey, sign } from "node:crypto";
 import { describe, expect, it } from "vitest";
 import {
-  CONDUCT_CHAIN_GENESIS_ROOT, CONDUCT_GENESIS_CURSOR, conductCheckpointDigest, conductCheckpointRoot, requireConductContinuation, snapshotConductTrustSchedule,
+  CONDUCT_CHAIN_GENESIS_ROOT, CONDUCT_GENESIS_CURSOR, conductCheckpointBodyDigest, conductCheckpointDigest, conductCheckpointRoot, conductCheckpointSigners, requireConductContinuation, snapshotConductTrustSchedule,
   verifyConductCheckpointChain, type ConductCheckpointLink, type ConductCheckpointTrust, type ConductCheckpointV1, type ConductTrustSchedule,
 } from "../src/index.js";
 
@@ -228,6 +228,38 @@ describe("trust schedule: ordered epochs anchoring each continuing mandate's tip
       expect(verifyConductCheckpointChain(linked(fork, [R2]), omitted)).toBe(false);
       const anchored: ConductTrustSchedule = [{ trust: R0, anchors: {}, closed: [] }, { trust: R1, anchors: anchorAt(chain[1]!), closed: [] }];
       expect(() => requireConductContinuation(fork[0]!, null, anchored)).toThrow(/anchor/);
+    });
+  });
+
+  describe("rotating a roster that keeps keys", () => {
+    it("F2: refuses a later anchor of one mandate below an earlier one, or at its height with another root; re-anchoring the same tip is accepted", () => {
+      const chain = chainOf(M, 4);
+      const sibling = next(chain[0]!, 0n);
+      const schedule = (first: ConductCheckpointV1, second: ConductCheckpointV1): ConductTrustSchedule =>
+        [{ trust: R0, anchors: {}, closed: [] }, { trust: R1, anchors: anchorAt(first), closed: [] }, { trust: R2, anchors: anchorAt(second), closed: [] }];
+      for (const [label, invalid] of [["lower", schedule(chain[3]!, chain[1]!)], ["same height, other root", schedule(chain[1]!, sibling)]] as const) {
+        expect(() => snapshotConductTrustSchedule(invalid), label).toThrow(TypeError);
+        expect(() => requireConductContinuation(chain[2]!, { checkpoint: chain[1]!, endorsements: [] }, invalid), label).toThrow(TypeError);
+      }
+      for (const valid of [schedule(chain[1]!, chain[1]!), schedule(chain[1]!, chain[3]!)]) expect(snapshotConductTrustSchedule(valid)).toEqual(valid);
+      // Another mandate's anchors are not compared with this one's.
+      expect(snapshotConductTrustSchedule([{ trust: R0, anchors: {}, closed: [] }, { trust: R1, anchors: anchorAt(chain[3]!), closed: [] },
+        { trust: R2, anchors: anchorAt(chainOf(OTHER, 1)[0]!), closed: [] }])).toHaveLength(3);
+    });
+
+    it("F1: a kept key's claim is the body digest, which no policy changes; its signature stays bound to its policy, so old-policy signatures never count under the new one", () => {
+      const chain = chainOf(M, 2);
+      const kept: ConductCheckpointTrust = { publicKeys: [R0.publicKeys[0]!, R0.publicKeys[1]!, R1.publicKeys[0]!], threshold: 2 };
+      const schedule: ConductTrustSchedule = [{ trust: R0, anchors: {}, closed: [] }, { trust: kept, anchors: anchorAt(chain[0]!), closed: [] }];
+      expect(Buffer.from(conductCheckpointBodyDigest(chain[1]!)).equals(Buffer.from(conductCheckpointBodyDigest({ ...chain[1]! })))).toBe(true);
+      expect(Buffer.from(conductCheckpointDigest(chain[1]!, R0)).equals(Buffer.from(conductCheckpointDigest(chain[1]!, kept)))).toBe(false);
+      // The two kept keys signed height 1 under the outgoing policy: no signer under the new one.
+      const old = quorum(chain[1]!, R0);
+      expect(conductCheckpointSigners(chain[1]!, kept, old).size).toBe(0);
+      expect(verifyConductCheckpointChain([...linked(chain.slice(0, 1), [R0]), { checkpoint: chain[1]!, endorsements: old }], schedule)).toBe(false);
+      // The same keys re-sign the same body under the new policy, and the chain continues.
+      expect(requireConductContinuation(chain[1]!, { checkpoint: chain[0]!, endorsements: [] }, schedule)).toEqual(kept);
+      expect(verifyConductCheckpointChain([...linked(chain.slice(0, 1), [R0]), { checkpoint: chain[1]!, endorsements: [...old, ...quorum(chain[1]!, kept)] }], schedule)).toBe(true);
     });
   });
 });

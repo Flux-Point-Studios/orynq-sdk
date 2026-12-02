@@ -70,8 +70,8 @@ export interface ConductTrustEpoch {
 }
 
 /**
- * Trust epochs in rotation order, epoch 0 first; the last is the current one. No quorum policy appears twice, and a
- * closed mandate is never anchored again.
+ * Trust epochs in rotation order, epoch 0 first; the last is the current one. No quorum policy appears twice, a closed
+ * mandate is never anchored again, and a mandate's later anchor is strictly higher than an earlier one or the same tip.
  */
 export type ConductTrustSchedule = readonly ConductTrustEpoch[];
 
@@ -173,8 +173,8 @@ function snapshotClosed(source: unknown): readonly string[] {
 
 /**
  * A frozen plain copy of a trust schedule: at least one epoch, each with a valid policy no other epoch has, well formed
- * anchors and a sorted set of closed mandates, none anchored in the same epoch or any later one; epoch 0 anchors and
- * closes nothing.
+ * anchors and a sorted set of closed mandates, none anchored in the same epoch or any later one; each mandate's anchors
+ * rise strictly from epoch to epoch, or repeat the same tip; epoch 0 anchors and closes nothing.
  */
 export function snapshotConductTrustSchedule(source: ConductTrustSchedule): ConductTrustSchedule {
   const epochs = snapshotList(source, "Invalid trust schedule").map(entry => {
@@ -187,9 +187,18 @@ export function snapshotConductTrustSchedule(source: ConductTrustSchedule): Cond
   }
   if (new Set(epochs.map(epoch => trustDigestOf(epoch.trust))).size !== epochs.length) throw new TypeError("A quorum policy appears in two trust epochs");
   const closedSoFar = new Set<string>();
+  const anchoredSoFar = new Map<string, ConductTrustAnchor>();
   for (const epoch of epochs) {
     for (const mandate of epoch.closed) closedSoFar.add(mandate);
-    if (Object.keys(epoch.anchors).some(mandate => closedSoFar.has(mandate))) throw new TypeError("A trust epoch anchors a closed mandate");
+    for (const [mandate, anchor] of Object.entries(epoch.anchors)) {
+      if (closedSoFar.has(mandate)) throw new TypeError("A trust epoch anchors a closed mandate");
+      // A later anchor of a mandate is strictly higher, or re-anchors the same tip.
+      const earlier = anchoredSoFar.get(mandate);
+      if (earlier !== undefined && (anchor.height < earlier.height || (anchor.height === earlier.height && anchor.root !== earlier.root))) {
+        throw new TypeError("A trust epoch anchors a mandate below, or beside, an earlier anchor");
+      }
+      anchoredSoFar.set(mandate, anchor);
+    }
   }
   return Object.freeze(epochs);
 }
