@@ -134,7 +134,7 @@ describe("conduct replay checkpoint chain", () => {
     const fork = checkpointOf(secondTrace, 0n, CONDUCT_CHAIN_GENESIS_ROOT, CONDUCT_GENESIS_CURSOR);
     for (const e of signers.slice(0, 2)) await expect(endorse(build, e, fork, evidence(secondTrace))).rejects.toThrow(/already endorsed another checkpoint/);
     const lone = await endorse(build, signers[2]!, fork, evidence(secondTrace));
-    expect(verifyConductCheckpoint(fork, trust, [lone, ...link1.endorsements], null)).toBe(false);
+    expect(verifyConductCheckpoint(fork, scheduleOf(world.mandate, trust), [lone, ...link1.endorsements], null)).toBe(false);
     expect(verifyConductCheckpointChain([{ checkpoint: fork, endorsements: [lone] }], scheduleOf(world.mandate))).toBe(false);
   });
 

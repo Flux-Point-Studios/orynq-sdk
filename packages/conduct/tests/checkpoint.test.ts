@@ -6,7 +6,7 @@ import {
   authorizeConductCheckpoint, CONDUCT_CHAIN_GENESIS_ROOT, CONDUCT_GENESIS_CURSOR, conductCheckpointBodyDigest, conductCheckpointDigest,
   conductCheckpointFollows, conductCheckpointRoot, conductCheckpointSigners, conductCursorsEqual, conductOperatorSigned, conductTrustDigest,
   conductVerifierKeysDigest, verifyConductCheckpoint, verifyConductCheckpointChain,
-  type ConductCheckpointV1, type ConductCheckpointTrust, type ConductCheckpointSignature, type ConductReplayCursor, type ConductSigner,
+  type ConductCheckpointV1, type ConductCheckpointTrust, type ConductTrustSchedule, type ConductCheckpointSignature, type ConductReplayCursor, type ConductSigner,
 } from "../src/index.js";
 
 const fromSeed = (seed: number) => {
@@ -25,6 +25,8 @@ const checkpoint: ConductCheckpointV1 = {
   end: { traceRoot: "44".repeat(32), nextGuardSequence: 1n, nextTraceSequence: 4n, windowIndex: 0n, spent: 5n, lastTimestamp: 2n, lastGuardClock: 2n },
   verifierKeysDigest: "55".repeat(32), measurementDigest: "66".repeat(32),
 };
+// A one-epoch schedule under `policy` serving the fixture checkpoints' mandate.
+const under = (policy: ConductCheckpointTrust): ConductTrustSchedule => [{ trust: policy, mandates: { [checkpoint.mandateCommitment]: keys[0]!.publicKey }, ended: {} }];
 const second: ConductCheckpointV1 = {
   ...checkpoint, contractAddress: "12".repeat(32), height: 1n, predecessorRoot: conductCheckpointRoot(checkpoint), start: checkpoint.end,
   end: { traceRoot: "45".repeat(32), nextGuardSequence: 2n, nextTraceSequence: 5n, windowIndex: 0n, spent: 9n, lastTimestamp: 3n, lastGuardClock: 3n },
@@ -55,7 +57,7 @@ describe("conduct checkpoint endorsement", () => {
   it("accepts an exact 2-of-2 checkpoint with an order-independent roster", () => {
     const endorsements = [signBy(1), signBy(0)];
     const reordered = { ...trust, publicKeys: [...trust.publicKeys].reverse() };
-    expect(verifyConductCheckpoint(checkpoint, reordered, endorsements, null)).toBe(true);
+    expect(verifyConductCheckpoint(checkpoint, under(reordered), endorsements, null)).toBe(true);
     expect(conductCheckpointDigest(checkpoint, trust)).toEqual(conductCheckpointDigest(checkpoint, reordered));
   });
 
@@ -63,18 +65,18 @@ describe("conduct checkpoint endorsement", () => {
     expect(conductCheckpointRoot(checkpoint)).toBe("2179c8e1e94c1f997483c76fdb8d354d5a561cbd83dde0d0dc559cd21c3bf30b");
     expect(Buffer.from(conductCheckpointDigest(checkpoint, trust)).toString("hex"))
       .toBe("c7f451b6653a6422028b20fe4153a95ff11767d75f5ba69615f8da564e030aa3");
-    expect(verifyConductCheckpoint(checkpoint, three, [signBy(2, three), signBy(1, three)], null)).toBe(true);
+    expect(verifyConductCheckpoint(checkpoint, under(three), [signBy(2, three), signBy(1, three)], null)).toBe(true);
   });
 
   it("refuses insufficient, duplicate, outside-roster and forged endorsements", () => {
     const [one, two] = [signBy(0), signBy(1)];
-    expect(verifyConductCheckpoint(checkpoint, trust, [one], null)).toBe(false);
-    expect(verifyConductCheckpoint(checkpoint, trust, [one, one], null)).toBe(false);
-    expect(verifyConductCheckpoint(checkpoint, trust, [one, signBy(2)], null)).toBe(false);
-    expect(verifyConductCheckpoint(checkpoint, trust, [one, { ...two, signature: one.signature }], null)).toBe(false);
-    expect(verifyConductCheckpoint(checkpoint, trust, [one, { ...two, publicKey: two.publicKey.toUpperCase() }], null)).toBe(false);
-    expect(verifyConductCheckpoint(checkpoint, trust, [one, { ...two, signature: two.signature.toUpperCase() }], null)).toBe(false);
-    expect(verifyConductCheckpoint(checkpoint, trust, [one, null as never, "x" as never], null)).toBe(false);
+    expect(verifyConductCheckpoint(checkpoint, under(trust), [one], null)).toBe(false);
+    expect(verifyConductCheckpoint(checkpoint, under(trust), [one, one], null)).toBe(false);
+    expect(verifyConductCheckpoint(checkpoint, under(trust), [one, signBy(2)], null)).toBe(false);
+    expect(verifyConductCheckpoint(checkpoint, under(trust), [one, { ...two, signature: one.signature }], null)).toBe(false);
+    expect(verifyConductCheckpoint(checkpoint, under(trust), [one, { ...two, publicKey: two.publicKey.toUpperCase() }], null)).toBe(false);
+    expect(verifyConductCheckpoint(checkpoint, under(trust), [one, { ...two, signature: two.signature.toUpperCase() }], null)).toBe(false);
+    expect(verifyConductCheckpoint(checkpoint, under(trust), [one, null as never, "x" as never], null)).toBe(false);
   });
 
   it("counts distinct valid roster signatures, so no extra entry vetoes a quorum", () => {
@@ -91,24 +93,24 @@ describe("conduct checkpoint endorsement", () => {
       "a non-object": null,
     };
     for (const [label, extra] of Object.entries(extras)) {
-      expect(verifyConductCheckpoint(checkpoint, three, [one, two, extra as ConductCheckpointSignature], null), `${label} after`).toBe(true);
-      expect(verifyConductCheckpoint(checkpoint, three, [extra as ConductCheckpointSignature, one, two], null), `${label} before`).toBe(true);
+      expect(verifyConductCheckpoint(checkpoint, under(three), [one, two, extra as ConductCheckpointSignature], null), `${label} after`).toBe(true);
+      expect(verifyConductCheckpoint(checkpoint, under(three), [extra as ConductCheckpointSignature, one, two], null), `${label} before`).toBe(true);
     }
-    expect(verifyConductCheckpoint(checkpoint, three, [one, two, signBy(2, three), signBy(2, three), one], null)).toBe(true);
-    expect(verifyConductCheckpoint(checkpoint, three, [thirdElsewhere, one, one, { ...two, signature: one.signature }], null)).toBe(false);
+    expect(verifyConductCheckpoint(checkpoint, under(three), [one, two, signBy(2, three), signBy(2, three), one], null)).toBe(true);
+    expect(verifyConductCheckpoint(checkpoint, under(three), [thirdElsewhere, one, one, { ...two, signature: one.signature }], null)).toBe(false);
   });
 
   it("bounds its work: an over-length list is refused before any verification, and a counted key is not verified again", () => {
     const verify = vi.spyOn(ed25519, "verify");
     const [one, two, other] = [signBy(0, three), signBy(1, three), signBy(2, three)];
-    expect(verifyConductCheckpoint(checkpoint, three, Array.from({ length: 7 }, () => one), null)).toBe(false);
+    expect(verifyConductCheckpoint(checkpoint, under(three), Array.from({ length: 7 }, () => one), null)).toBe(false);
     expect(verify).not.toHaveBeenCalled();
-    expect(verifyConductCheckpoint(checkpoint, three, [one, one, one, one, one, two], null)).toBe(true);
+    expect(verifyConductCheckpoint(checkpoint, under(three), [one, one, one, one, one, two], null)).toBe(true);
     expect(verify).toHaveBeenCalledTimes(2);
     verify.mockClear();
     // A key whose first entry fails is still counted by a later valid one: no entry vetoes a quorum.
     const elsewhere = signBy(0, three, { ...checkpoint, guardRunId: "other" });
-    expect(verifyConductCheckpoint(checkpoint, three, [elsewhere, other, one], null)).toBe(true);
+    expect(verifyConductCheckpoint(checkpoint, under(three), [elsewhere, other, one], null)).toBe(true);
     expect(verify).toHaveBeenCalledTimes(3);
   });
 
@@ -120,26 +122,26 @@ describe("conduct checkpoint endorsement", () => {
     };
     const [k0, k1, k2] = keys.map(k => k.publicKey) as [string, string, string];
     const entries = [shifting([k1, k0, k1, k0, k1]), shifting([k2, k0, k2, k0, k2])];
-    expect(verifyConductCheckpoint(checkpoint, three, entries as never, null)).toBe(false);
-    expect(verifyConductCheckpoint(checkpoint, three, [shifting([k0, k1]), shifting([k0, k2])] as never, null)).toBe(false);
-    expect(verifyConductCheckpoint(checkpoint, three, [shifting([k0, k1, k0, k1]), signBy(1, three)] as never, null)).toBe(true);
+    expect(verifyConductCheckpoint(checkpoint, under(three), entries as never, null)).toBe(false);
+    expect(verifyConductCheckpoint(checkpoint, under(three), [shifting([k0, k1]), shifting([k0, k2])] as never, null)).toBe(false);
+    expect(verifyConductCheckpoint(checkpoint, under(three), [shifting([k0, k1, k0, k1]), signBy(1, three)] as never, null)).toBe(true);
   });
 
   it("refuses rebindings of every context field, cursor field and trust policy", () => {
     const endorsements = quorum(second);
-    expect(verifyConductCheckpoint(second, three, endorsements, checkpoint)).toBe(true);
+    expect(verifyConductCheckpoint(second, under(three), endorsements, checkpoint)).toBe(true);
     for (const [field, changed] of rebindings(second)) {
-      expect(verifyConductCheckpoint(changed, three, endorsements, checkpoint), field).toBe(false);
+      expect(verifyConductCheckpoint(changed, under(three), endorsements, checkpoint), field).toBe(false);
     }
-    expect(verifyConductCheckpoint(second, { ...three, threshold: 3 }, endorsements, checkpoint)).toBe(false);
-    expect(verifyConductCheckpoint(second, { ...three, publicKeys: [...three.publicKeys, fromSeed(4).publicKey], threshold: 3 }, endorsements, checkpoint)).toBe(false);
+    expect(verifyConductCheckpoint(second, under({ ...three, threshold: 3 }), endorsements, checkpoint)).toBe(false);
+    expect(verifyConductCheckpoint(second, under({ ...three, publicKeys: [...three.publicKeys, fromSeed(4).publicKey], threshold: 3 }), endorsements, checkpoint)).toBe(false);
   });
 
   it("rejects a low-order signature point and an out-of-range scalar", () => {
     const first = signBy(0);
     const two = signBy(1);
     for (const signature of ["01".padEnd(64, "0") + two.signature.slice(64), two.signature.slice(0, 64) + "ff".repeat(32)]) {
-      expect(verifyConductCheckpoint(checkpoint, trust, [first, { ...two, signature }], null)).toBe(false);
+      expect(verifyConductCheckpoint(checkpoint, under(trust), [first, { ...two, signature }], null)).toBe(false);
     }
   });
 
@@ -147,7 +149,7 @@ describe("conduct checkpoint endorsement", () => {
     for (const publicKey of ["01".padEnd(64, "0"), "00".repeat(32), "ff".repeat(32)]) {
       const invalid = { publicKeys: [publicKey], threshold: 1 };
       expect(() => conductCheckpointDigest(checkpoint, invalid)).toThrow();
-      expect(verifyConductCheckpoint(checkpoint, invalid, [{ publicKey, signature: "00".repeat(64) }], null)).toBe(false);
+      expect(verifyConductCheckpoint(checkpoint, under(invalid), [{ publicKey, signature: "00".repeat(64) }], null)).toBe(false);
     }
     expect(() => conductCheckpointDigest(checkpoint, { publicKeys: [keys[0]!.publicKey, keys[0]!.publicKey], threshold: 2 })).toThrow();
     expect(() => conductCheckpointDigest(checkpoint, { publicKeys: [], threshold: 0 })).toThrow();
@@ -184,14 +186,14 @@ describe("conduct checkpoint chain", () => {
     expect(Object.isFrozen(CONDUCT_GENESIS_CURSOR)).toBe(true);
     for (const [field, changed] of rebindings(checkpoint).filter(([field]) => field.startsWith("start.") || field === "predecessorRoot")) {
       expect(() => conductCheckpointRoot(changed), field).toThrow(/genesis/);
-      expect(verifyConductCheckpoint(changed, three, quorum(checkpoint), null), field).toBe(false);
+      expect(verifyConductCheckpoint(changed, under(three), quorum(checkpoint), null), field).toBe(false);
     }
   });
 
   it("refuses a checkpoint above the genesis whose predecessor root, height or start state is not its predecessor's", () => {
     expect(() => conductCheckpointRoot({ ...second, predecessorRoot: CONDUCT_CHAIN_GENESIS_ROOT })).toThrow(/genesis/);
-    expect(verifyConductCheckpoint(second, three, quorum(second), null)).toBe(false);
-    expect(verifyConductCheckpoint(checkpoint, three, quorum(checkpoint), second)).toBe(false);
+    expect(verifyConductCheckpoint(second, under(three), quorum(second), null)).toBe(false);
+    expect(verifyConductCheckpoint(checkpoint, under(three), quorum(checkpoint), second)).toBe(false);
     // Each variant carries a valid quorum over its own bytes: endorsement does not stand in for continuity.
     const broken: Record<string, ConductCheckpointV1> = {
       "spend restarted at zero": { ...second, start: { ...checkpoint.end, spent: 0n } },
@@ -205,7 +207,7 @@ describe("conduct checkpoint chain", () => {
     };
     for (const [label, variant] of Object.entries(broken)) {
       const signed = quorum(variant);
-      expect(verifyConductCheckpoint(variant, three, signed, checkpoint), label).toBe(false);
+      expect(verifyConductCheckpoint(variant, under(three), signed, checkpoint), label).toBe(false);
       expect(verifyConductCheckpointChain([{ checkpoint, endorsements: quorum(checkpoint) }, { checkpoint: variant, endorsements: signed }], [{ trust: three, mandates: { [checkpoint.mandateCommitment]: keys[0]!.publicKey }, ended: {} }]), label).toBe(false);
     }
   });
@@ -225,7 +227,7 @@ describe("conduct checkpoint chain", () => {
   it("verifies a chain from the genesis and only where every link carries a quorum", () => {
     const links = [{ checkpoint, endorsements: quorum(checkpoint) }, { checkpoint: second, endorsements: quorum(second) }];
     expect(verifyConductCheckpointChain(links, [{ trust: three, mandates: { [checkpoint.mandateCommitment]: keys[0]!.publicKey }, ended: {} }])).toBe(true);
-    expect(verifyConductCheckpoint(second, three, quorum(second), checkpoint)).toBe(true);
+    expect(verifyConductCheckpoint(second, under(three), quorum(second), checkpoint)).toBe(true);
     expect(verifyConductCheckpointChain(links.slice(0, 1), [{ trust: three, mandates: { [checkpoint.mandateCommitment]: keys[0]!.publicKey }, ended: {} }])).toBe(true);
     expect(verifyConductCheckpointChain([], [{ trust: three, mandates: { [checkpoint.mandateCommitment]: keys[0]!.publicKey }, ended: {} }])).toBe(false);
     expect(verifyConductCheckpointChain(links.slice(1), [{ trust: three, mandates: { [checkpoint.mandateCommitment]: keys[0]!.publicKey }, ended: {} }])).toBe(false);
@@ -281,5 +283,20 @@ describe("conduct checkpoint policy and operator authorization", () => {
     expect(conductOperatorSigned(checkpoint, operatorKey.publicKey, undefined as never)).toBe(false);
     await expect(authorizeConductCheckpoint({ ...operator, claim: () => { throw new Error("disk full"); } }, second)).rejects.toThrow(/disk full/);
     await expect(authorizeConductCheckpoint({ ...operator, publicKey: keys[0]!.publicKey }, { ...second, height: 2n, predecessorRoot: "ab".repeat(32) })).rejects.toThrow(/signature/);
+  });
+
+  it("refuses an operator whose key is no curve point before recording any claim or signing", async () => {
+    const claimed = new Map<string, string>();
+    let signed = 0;
+    for (const publicKey of ["00".repeat(32), "ec" + "ff".repeat(30) + "7f"]) {
+      const operator: ConductSigner = {
+        publicKey,
+        claim: (position, digest) => { claimed.set(position, digest); return digest; },
+        sign: digest => { signed += 1; return new Uint8Array(sign(null, digest, fromSeed(21).privateKey)); },
+      };
+      await expect(authorizeConductCheckpoint(operator, checkpoint), publicKey).rejects.toThrow(TypeError);
+    }
+    expect([...claimed]).toEqual([]);
+    expect(signed).toBe(0);
   });
 });

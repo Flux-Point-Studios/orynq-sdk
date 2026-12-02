@@ -374,21 +374,24 @@ export function conductCheckpointSigners(
 }
 
 /**
- * Verifies endorsements for the expected checkpoint and the roster supplied by the caller's trust policy: the checkpoint
- * follows `predecessor` (null for a mandate's first checkpoint), and at least `threshold` distinct roster keys sign its
- * digest. Entries that are not such a signature count for nothing and veto nothing; a list longer than twice the roster
- * is refused unread. `predecessor` must itself be verified: `verifyConductCheckpointChain` walks a chain from the genesis
- * under a trust schedule.
+ * Verifies one link of a mandate the current (last) epoch of `schedule` serves: the checkpoint follows `predecessor`
+ * (null for a mandate's first checkpoint), and at least `threshold` distinct keys of the current roster sign its digest.
+ * Entries that are not such a signature count for nothing and veto nothing; a list longer than twice the roster is
+ * refused unread. A checkpoint of a mandate an ended epoch served is refused: one link cannot show that it lies on the
+ * history the rotation pinned, so such a chain is verified whole, with `verifyConductCheckpointChain`. `predecessor` must
+ * itself be verified.
  */
 export function verifyConductCheckpoint(
   expected: ConductCheckpointV1,
-  trust: ConductCheckpointTrust,
+  schedule: ConductTrustSchedule,
   endorsements: readonly ConductCheckpointSignature[],
   predecessor: ConductCheckpointV1 | null,
 ): boolean {
   try {
-    const policy = snapshotConductTrust(trust);
+    const current = snapshotConductTrustSchedule(schedule).at(-1)!;
     const checkpoint = snapshotConductCheckpoint(expected);
+    if (!Object.hasOwn(current.mandates, checkpoint.mandateCommitment)) return false;
+    const policy = current.trust;
     const entries = snapshotEndorsements(endorsements, MAX_ENTRIES_PER_KEY * policy.publicKeys.length);
     const previous = predecessor === null ? null : snapshotConductCheckpoint(predecessor);
     return followsOf(checkpoint, previous) && signersOf(checkpoint, policy, entries).size >= policy.threshold;
@@ -471,12 +474,14 @@ export function conductOperatorSigned(checkpoint: ConductCheckpointV1, operatorP
 }
 
 /**
- * The mandate operator's authorization of a checkpoint: it records the checkpoint's body digest at its mandate and
- * height, refusing when another body is recorded there, and signs the body digest. A retry of the same body signs it
+ * The mandate operator's authorization of a checkpoint: it refuses an operator key that is no valid curve point, then
+ * records the checkpoint's body digest at its mandate and height, refusing when another body is recorded there, and
+ * signs the body digest. A retry of the same body signs it
  * again; an operator that signed two bodies at one position could freeze its own chain there.
  */
 export async function authorizeConductCheckpoint(operator: ConductSigner, checkpoint: ConductCheckpointV1): Promise<string> {
   const { publicKey, claim, sign } = snapshotConductSigner(operator);
+  requirePrimeOrderPoint(hexToBytes(publicKey));
   const body = snapshotConductCheckpoint(checkpoint);
   const digest = bodyDigestOf(body);
   const recorded = Buffer.from(digest).toString("hex");

@@ -15,6 +15,8 @@ const keyOf = (seed: number) => {
 };
 const keys = [1, 2, 3, 4].map(keyOf);
 const trust: ConductCheckpointTrust = { publicKeys: keys.slice(0, 3).map(k => k.publicKey), threshold: 2 };
+// A one-epoch schedule under `policy` serving the fixture checkpoints' mandate.
+const under = (policy: ConductCheckpointTrust): ConductTrustSchedule => [{ trust: policy, mandates: { ["22".repeat(32)]: keys[3]!.publicKey }, ended: {} }];
 const schedule: ConductTrustSchedule = [{ trust, mandates: { ["22".repeat(32)]: keys[3]!.publicKey }, ended: {} }];
 const checkpoint: ConductCheckpointV1 = {
   network: "preprod", contractAddress: "11".repeat(32), provider: "vm-test", guardRunId: "run-1",
@@ -74,9 +76,9 @@ describe("conduct inputs are snapshotted once at every public entry", () => {
 
   it("G2: a threshold that answers 2 to one read and 0 to the rest counts a quorum of 2", () => {
     const shifty = twoFaced(trust, "threshold", [2, 0]);
-    expect(verifyConductCheckpoint(checkpoint, shifty, [], null)).toBe(false);
+    expect(verifyConductCheckpoint(checkpoint, under(shifty), [], null)).toBe(false);
     expect(conductCheckpointSigners(checkpoint, twoFaced(trust, "threshold", [2, 0]), [signBy(0, checkpoint)]).size).toBe(1);
-    expect(verifyConductCheckpoint(checkpoint, twoFaced(trust, "threshold", [2, 0]), [signBy(0, checkpoint)], null)).toBe(false);
+    expect(verifyConductCheckpoint(checkpoint, under(twoFaced(trust, "threshold", [2, 0])), [signBy(0, checkpoint)], null)).toBe(false);
   });
 
   it("G3: a spend cap that answers 9 to one read and 1000 to the rest commits one mandate in both C and K", () => {
@@ -110,7 +112,7 @@ describe("conduct inputs are snapshotted once at every public entry", () => {
       conductCheckpointSigners: w => conductCheckpointSigners(w(second), w(trust), w(endorsements)),
       conductCursorsEqual: w => conductCursorsEqual(w(second.start), w(checkpoint.end)),
       conductOperatorSigned: w => conductOperatorSigned(w(checkpoint), operatorKey.publicKey, signature),
-      verifyConductCheckpoint: w => verifyConductCheckpoint(w(second), w(trust), w(endorsements), w(checkpoint)),
+      verifyConductCheckpoint: w => verifyConductCheckpoint(w(second), w(under(trust)), w(endorsements), w(checkpoint)),
       verifyConductCheckpointChain: w => verifyConductCheckpointChain(w([{ checkpoint, endorsements: [signBy(0, checkpoint), signBy(1, checkpoint)] }, { checkpoint: second, endorsements }]), w(schedule)),
       authorizeConductCheckpoint: w => authorizeConductCheckpoint(w(operator), w(checkpoint)),
       mandateAtomsCommitment: w => mandateAtomsCommitment(w(MANDATE)),
