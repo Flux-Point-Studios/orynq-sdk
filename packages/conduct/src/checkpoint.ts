@@ -204,10 +204,8 @@ function follows(checkpoint: ConductCheckpointV1, predecessor: ConductCheckpoint
 }
 
 // Whether `entry` is a strict Ed25519 signature over `digest` by a key of `roster`, named exactly as the roster names it.
-function signsDigest(digest: Uint8Array, roster: ReadonlySet<string>, entry: unknown): entry is ConductCheckpointSignature {
-  if (typeof entry !== "object" || entry === null) return false;
-  const { publicKey, signature } = entry as Record<string, unknown>;
-  if (typeof publicKey !== "string" || !roster.has(publicKey) || typeof signature !== "string" || !/^[0-9a-f]{128}$/.test(signature)) return false;
+function signsDigest(digest: Uint8Array, roster: ReadonlySet<string>, publicKey: string, signature: string): boolean {
+  if (!roster.has(publicKey) || !/^[0-9a-f]{128}$/.test(signature)) return false;
   const bytes = hexToBytes(signature);
   try {
     requirePrimeOrderPoint(bytes.subarray(0, 32));
@@ -226,8 +224,11 @@ function quorumSigns(digest: Uint8Array, trust: ConductCheckpointTrust, endorsem
   const signers = new Set<string>();
   for (const entry of endorsements) {
     if (signers.size >= trust.threshold) break;
-    const counted = typeof entry === "object" && entry !== null && signers.has(entry.publicKey);
-    if (!counted && signsDigest(digest, roster, entry)) signers.add(entry.publicKey);
+    if (typeof entry !== "object" || entry === null) continue;
+    // Read once: a getter must not name one key to the check and another to the count.
+    const { publicKey, signature } = entry as { readonly publicKey: unknown; readonly signature: unknown };
+    if (typeof publicKey !== "string" || typeof signature !== "string" || signers.has(publicKey)) continue;
+    if (signsDigest(digest, roster, publicKey, signature)) signers.add(publicKey);
   }
   return signers.size >= trust.threshold;
 }
@@ -301,6 +302,6 @@ export async function endorseConductCheckpoint(
     throw new Error(`This key already endorsed another checkpoint at height ${checkpoint.height} of mandate ${checkpoint.mandateCommitment}`);
   }
   const endorsement = { publicKey: endorser.publicKey, signature: bytesToHex(await endorser.sign(digest)) };
-  if (!signsDigest(digest, new Set([endorser.publicKey]), endorsement)) throw new Error("The signer returned no valid signature for the endorser's key");
+  if (!signsDigest(digest, new Set([endorser.publicKey]), endorsement.publicKey, endorsement.signature)) throw new Error("The signer returned no valid signature for the endorser's key");
   return endorsement;
 }

@@ -114,6 +114,19 @@ describe("conduct checkpoint endorsement", () => {
     expect(verify).toHaveBeenCalledTimes(3);
   });
 
+  it("reads each entry's key and signature once, so a getter cannot count one signature as several roster keys", () => {
+    // Each entry names a different roster key on each read, but carries key 0's signature.
+    const shifting = (names: readonly string[]) => {
+      let reads = 0;
+      return { get publicKey() { return names[Math.min(reads++, names.length - 1)]!; }, signature: signBy(0, three).signature };
+    };
+    const [k0, k1, k2] = keys.map(k => k.publicKey) as [string, string, string];
+    const entries = [shifting([k1, k0, k1, k0, k1]), shifting([k2, k0, k2, k0, k2])];
+    expect(verifyConductCheckpoint(checkpoint, three, entries as never, null)).toBe(false);
+    expect(verifyConductCheckpoint(checkpoint, three, [shifting([k0, k1]), shifting([k0, k2])] as never, null)).toBe(false);
+    expect(verifyConductCheckpoint(checkpoint, three, [shifting([k0, k1, k0, k1]), signBy(1, three)] as never, null)).toBe(true);
+  });
+
   it("refuses rebindings of every context field, cursor field and trust policy", () => {
     const endorsements = quorum(second);
     expect(verifyConductCheckpoint(second, three, endorsements, checkpoint)).toBe(true);
