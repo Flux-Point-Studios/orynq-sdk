@@ -86,5 +86,20 @@ export { GuardConfigError, MandateGuard } from "./guard.js";
 export type { GuardConfig, GuardEventSink } from "./guard.js";
 export type { DenialReason, GuardDecision } from "./verdict.js";
 
-export { conductCheckpointDigest, verifyConductCheckpoint } from "./checkpoint.js";
-export type { ConductCheckpointV1, ConductCheckpointTrust, ConductCheckpointSignature } from "./checkpoint.js";
+export {
+  CONDUCT_CHAIN_GENESIS_ROOT,
+  CONDUCT_GENESIS_CURSOR,
+  conductCheckpointDigest,
+  conductCheckpointRoot,
+  endorseConductCheckpoint,
+  verifyConductCheckpoint,
+  verifyConductCheckpointChain,
+} from "./checkpoint.js";
+export type {
+  ConductCheckpointLink,
+  ConductCheckpointSignature,
+  ConductCheckpointTrust,
+  ConductCheckpointV1,
+  ConductEndorser,
+  ConductReplayCursor,
+} from "./checkpoint.js";
