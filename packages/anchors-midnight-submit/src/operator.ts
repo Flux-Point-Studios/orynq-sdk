@@ -2,7 +2,6 @@ import * as L9 from "@midnightntwrk/ledger-v9";
 import {
   authorKey,
   decodeAnchorTransaction,
-  ledgerParametersIn,
   runtimeLedger,
   deriveSalt,
   entryCommitment,
@@ -35,8 +34,8 @@ import {
   finalTransaction,
   landedRow,
   finalizeChecked,
+  ledger9Parameters,
   registryStateOnNode,
-  runtimeAt,
   submitJournalled,
   SUBMITTER_RUNTIME_SPEC_VERSIONS,
   type FeeWallet,
@@ -221,21 +220,6 @@ export function registryOperator(options: OperatorOptions): RegistryOperator {
     if (!exact) throw new Error("the final bytes do not carry exactly the intended anchor; nothing was submitted");
   };
 
-  // The chain's ledger 9 parameters, which a ledger 9 call is partitioned and its fee checked with,
-  // from a block of the node's chain that ran `specVersion`.
-  const ledger9Parameters = async (specVersion: number): Promise<L9.LedgerParameters> => {
-    const read = await source.indexer.ledgerParameters?.();
-    const parameters = read && ledgerParametersIn(Buffer.from(read.parameters, "hex"));
-    if (!read || !(parameters instanceof L9.LedgerParameters)) throw new Error(`the ${network} indexer serves no ledger 9 parameters, and a ledger 9 call is partitioned with the chain's ledger 9 parameters`);
-    const attributed = read.hash.replace(/^0x/, "").toLowerCase();
-    const hash = await source.node.call<string | null>("chain_getBlockHash", [read.height]);
-    const held = typeof hash === "string" ? hash.replace(/^0x/, "").toLowerCase() : null;
-    if (held !== attributed) throw new Error(`the ${network} indexer attributes its ledger parameters to block ${read.height} (${attributed}), which the node ${held ? `holds as ${held}` : "does not hold"}; nothing was prepared`);
-    const ran = await runtimeAt(source, `0x${held}`);
-    if (ran !== specVersion) throw new Error(`the ${network} indexer's ledger parameters come from block ${read.height} (${held}), which ran runtime ${ran}, not ${specVersion}; nothing was prepared`);
-    return parameters;
-  };
-
   // Builds, proves, pays and binds the call against the registry's state on the node, with the
   // ledger `specVersion` executes; bytes that do not carry exactly the anchor never leave, and
   // their DUST is released.
@@ -247,7 +231,7 @@ export function registryOperator(options: OperatorOptions): RegistryOperator {
       throw new Error(`the ${network} node holds a ledger ${state instanceof L9.ContractState ? 9 : 8} registry state while it runs runtime ${specVersion}, which executes ledger ${ledger9 ? 9 : 8}`);
     }
     const ttl = new Date(Date.now() + ttlMillis);
-    const parameters = ledger9 ? await ledger9Parameters(specVersion) : undefined;
+    const parameters = ledger9 ? await ledger9Parameters(source, network, specVersion) : undefined;
     const built = unprovenRegistryCall({ networkId: network, address: key.registry, state, call, witnesses, ttl, ...(parameters ? { parameters } : {}) });
     if (key.kind === 2 && hex(built.after.last_commitment) !== key.commitment) throw new Error("the circuit computed a different kind-2 commitment than the opening");
     const { bytes } = await finalizeChecked(wallet, prover, built.tx, ttl, (b) => assertExact(b, key), parameters);

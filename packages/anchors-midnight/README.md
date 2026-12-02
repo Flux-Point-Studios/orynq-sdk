@@ -436,7 +436,11 @@ code witness used 1,385 JSON bytes versus 1,078,240 for the exact-value request.
 points it at Blockfrost, with the project id read from a file only its owner can read and sent
 as a header. No error, status or echoed body carries the project id, and a file that does not
 hold one (a lowercase prefix, then 32 letters and digits) is refused, so naming the wrong file,
-a mnemonic or an author key, never sends that secret to Blockfrost. `sourceEndpoints(network,
+a mnemonic or an author key, never sends that secret to Blockfrost. `oneamEndpoints(network,
+sessionFile)` points it at 1AM (`api.1am.xyz` on mainnet, `api-preprod.1am.xyz` on preprod), with
+a wallet session from 1AM's `/auth/challenge` and `/auth/verify` read from an owner-only file holding
+exactly `{"format":"orynq-oneam-read-session/v1","token":"<uuid>"}` and sent only as the
+`X-Session-Token` header; a file holding anything else is refused, and no error carries the token. `sourceEndpoints(network,
 { blockfrostProjectIdFile } | { indexer, node })` is what a user configures: Blockfrost through a
 project id file, or an http or https indexer GraphQL URL and node JSON-RPC URL that need no
 credential, such as a self-hosted node. It returns null when neither is given and refuses both,

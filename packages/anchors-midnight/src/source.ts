@@ -117,6 +117,33 @@ export function blockfrostEndpoints(network: MidnightNetwork, projectIdFile: str
   };
 }
 
+const ONEAM_SESSION_FORMAT = "orynq-oneam-read-session/v1";
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+const ONEAM_HOSTS: Record<MidnightNetwork, string> = { mainnet: "api.1am.xyz", preprod: "api-preprod.1am.xyz" };
+
+// 1AM's Midnight indexer and node, authenticated by the wallet session in `sessionFile`
+// (`{"format":"orynq-oneam-read-session/v1","token":"<uuid>"}`), which must be a file only its
+// owner can read. A file holding anything else is refused, so no other secret is sent as a session.
+export function oneamEndpoints(network: MidnightNetwork, sessionFile: string): SourceEndpoints {
+  const refused = new Error(`${sessionFile} does not hold a 1AM session: {"format":"${ONEAM_SESSION_FORMAT}","token":"<uuid>"}`);
+  let session: unknown;
+  try { session = JSON.parse(readPrivateFile(sessionFile)); } catch (error) {
+    if (error instanceof SyntaxError) throw refused;
+    throw error;
+  }
+  const fields = session && typeof session === "object" && !Array.isArray(session) ? Object.keys(session) : [];
+  const { format, token } = (session ?? {}) as { format?: unknown; token?: unknown };
+  if (fields.length !== 2 || format !== ONEAM_SESSION_FORMAT || typeof token !== "string" || !UUID.test(token)) throw refused;
+  const host = ONEAM_HOSTS[network];
+  return {
+    operator: "1am",
+    indexer: `https://${host}/api/v4/graphql`,
+    indexerWs: `wss://${host}/api/v4/graphql/ws`,
+    node: `https://${host}/rpc/midnight`,
+    headers: { "X-Session-Token": token },
+  };
+}
+
 const httpUrl = (value: string, name: string) => {
   let url: URL;
   try {

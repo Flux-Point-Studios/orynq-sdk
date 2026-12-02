@@ -26,3 +26,13 @@ pnpm exec tsx tests/conduct-replay.integration.ts conduct-managed/replay-keyed "
 ```
 
 The integration requires Rust verification of each serialized proof, refusal of an altered proof, and successful ledger execution and cursor, root, and spend readback after each transaction. It also checks that reapplying the last transaction leaves the checkpoint unchanged. This uses a local Ledger 8 state and synthetic actions. A network deployment requires matching its active toolchain and proving parameters.
+
+## Ledger 9
+
+Midnight runs ledger 9 since 2026-11-06 (mainnet) and 2026-11-09 (preprod). The same keyed build deploys and proves under it: `tests/conduct/replay-ledger9.ts` builds the ledger 9 deploy (the constructor's state with each circuit's compactc 0.31.1 verifier key, which ledger 9 accepts) and each step's ledger 9 call, partitioned with the chain's ledger 9 parameters, and proves it with zkir-v2 at k=17.
+
+```sh
+pnpm exec tsx tests/conduct-replay-ledger9.integration.ts conduct-managed/replay-keyed "$MIDNIGHT_PP"
+```
+
+It deploys, applies all three steps with real proofs on a local ledger 9 state, checks the cursor, root and spend after each, and refuses a replayed call without changing the checkpoint. The ledger's WASM build does not verify contract proofs, so this run does not show a proof valid: the node does, before submission, through the submitter's `validateOnNode`, which `anchors-midnight-submit/rehearsal/conduct-preprod.ts` runs on preprod with the exact bytes (accepted) and with one proof bit flipped (refused).

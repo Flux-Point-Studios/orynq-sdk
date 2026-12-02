@@ -34,16 +34,23 @@ export async function credentialRelay(endpoints: SourceEndpoints): Promise<Walle
     const chunks: Buffer[] = [];
     req.on("data", (c: Buffer) => chunks.push(c));
     req.on("end", () => {
+      // A redirect would carry the credential headers to wherever it points: none is followed.
       fetch(endpoints.indexer, {
         method: req.method ?? "POST",
+        redirect: "error",
         headers: { ...forwardable(req.headers), ...endpoints.headers },
         ...(req.method === "GET" || req.method === "HEAD" ? {} : { body: Buffer.concat(chunks) }),
       })
         .then(async (upstream) => {
-          res.writeHead(upstream.status, { "content-type": upstream.headers.get("content-type") ?? "application/json" });
-          res.end(Buffer.from(await upstream.arrayBuffer()));
+          // The whole answer is read before any of it is relayed, so an upstream that fails partway
+          // through still gets a 502 rather than a second set of headers.
+          const body = Buffer.from(await upstream.arrayBuffer());
+          res.writeHead(upstream.status, { "content-type": upstream.headers.get("content-type") ?? "application/json" }).end(body);
         })
-        .catch((error: Error) => res.writeHead(502).end(`${endpoints.operator} indexer unreachable: ${error.name}`));
+        .catch((error: Error) => {
+          if (res.headersSent) res.destroy();
+          else res.writeHead(502).end(`${endpoints.operator} indexer unreachable: ${error.name}`);
+        });
     });
   });
 
