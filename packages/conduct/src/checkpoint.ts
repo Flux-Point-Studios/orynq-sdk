@@ -63,6 +63,8 @@ export const CONDUCT_GENESIS_CURSOR: ConductReplayCursor = Object.freeze({
 const DOMAIN = "orynq:conduct:checkpoint:v1";
 const ROOT_DOMAIN = "orynq:conduct:checkpoint-root:v1";
 const U64_MAX = (1n << 64n) - 1n;
+// The longest endorsement list verification reads, as entries per roster key.
+const MAX_ENTRIES_PER_KEY = 2;
 const COUNTERS = ["nextGuardSequence", "nextTraceSequence", "windowIndex", "spent", "lastTimestamp", "lastGuardClock"] as const;
 
 function identifier(value: string): string {
@@ -159,8 +161,8 @@ function signsDigest(digest: Uint8Array, roster: ReadonlySet<string>, entry: unk
 /**
  * Verifies endorsements for the expected checkpoint and the roster supplied by the caller's trust policy: the checkpoint
  * follows `predecessor` (null for a mandate's first checkpoint), and at least `threshold` distinct roster keys sign its
- * digest. Entries that are not such a signature count for nothing and veto nothing. `predecessor` must itself be
- * verified: `verifyConductCheckpointChain` walks a chain from the genesis.
+ * digest. Entries that are not such a signature count for nothing and veto nothing; a list longer than twice the roster
+ * is refused unread. `predecessor` must itself be verified: `verifyConductCheckpointChain` walks a chain from the genesis.
  */
 export function verifyConductCheckpoint(
   expected: ConductCheckpointV1,
@@ -170,12 +172,13 @@ export function verifyConductCheckpoint(
 ): boolean {
   try {
     const digest = conductCheckpointDigest(expected, trust);
-    if (!follows(expected, predecessor) || !Array.isArray(endorsements)) return false;
+    if (!follows(expected, predecessor) || !Array.isArray(endorsements) || endorsements.length > MAX_ENTRIES_PER_KEY * trust.publicKeys.length) return false;
     const roster = new Set(trust.publicKeys);
     const signers = new Set<string>();
     for (const entry of endorsements) {
       if (signers.size >= trust.threshold) break;
-      if (signsDigest(digest, roster, entry)) signers.add(entry.publicKey);
+      const counted = typeof entry === "object" && entry !== null && signers.has(entry.publicKey);
+      if (!counted && signsDigest(digest, roster, entry)) signers.add(entry.publicKey);
     }
     return signers.size >= trust.threshold;
   } catch (error) {

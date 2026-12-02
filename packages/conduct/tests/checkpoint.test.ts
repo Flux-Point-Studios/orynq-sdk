@@ -1,6 +1,7 @@
 import { createPrivateKey, createPublicKey, sign } from "node:crypto";
 import { getGenesisHash } from "@fluxpointstudios/orynq-sdk-process-trace";
-import { describe, expect, it } from "vitest";
+import { ed25519 } from "@noble/curves/ed25519.js";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   CONDUCT_CHAIN_GENESIS_ROOT, CONDUCT_GENESIS_CURSOR, conductCheckpointDigest, conductCheckpointRoot, endorseConductCheckpoint,
   verifyConductCheckpoint, verifyConductCheckpointChain,
@@ -31,6 +32,8 @@ function signBy(keyIndex: number, policy = trust, c = checkpoint): ConductCheckp
   const { publicKey, privateKey } = keys[keyIndex]!;
   return { publicKey, signature: sign(null, conductCheckpointDigest(c, policy), privateKey).toString("hex") };
 }
+afterEach(() => vi.restoreAllMocks());
+
 const quorum = (c: ConductCheckpointV1, policy = three) => [signBy(0, policy, c), signBy(1, policy, c)];
 
 // Every checkpoint that differs from `c` in exactly one field, by label.
@@ -92,6 +95,20 @@ describe("conduct checkpoint endorsement", () => {
     }
     expect(verifyConductCheckpoint(checkpoint, three, [one, two, signBy(2, three), signBy(2, three), one], null)).toBe(true);
     expect(verifyConductCheckpoint(checkpoint, three, [thirdElsewhere, one, one, { ...two, signature: one.signature }], null)).toBe(false);
+  });
+
+  it("bounds its work: an over-length list is refused before any verification, and a counted key is not verified again", () => {
+    const verify = vi.spyOn(ed25519, "verify");
+    const [one, two, other] = [signBy(0, three), signBy(1, three), signBy(2, three)];
+    expect(verifyConductCheckpoint(checkpoint, three, Array.from({ length: 7 }, () => one), null)).toBe(false);
+    expect(verify).not.toHaveBeenCalled();
+    expect(verifyConductCheckpoint(checkpoint, three, [one, one, one, one, one, two], null)).toBe(true);
+    expect(verify).toHaveBeenCalledTimes(2);
+    verify.mockClear();
+    // A key whose first entry fails is still counted by a later valid one: no entry vetoes a quorum.
+    const elsewhere = signBy(0, three, { ...checkpoint, guardRunId: "other" });
+    expect(verifyConductCheckpoint(checkpoint, three, [elsewhere, other, one], null)).toBe(true);
+    expect(verify).toHaveBeenCalledTimes(3);
   });
 
   it("refuses rebindings of every context field, cursor field and trust policy", () => {
