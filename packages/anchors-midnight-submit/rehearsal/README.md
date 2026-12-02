@@ -33,6 +33,7 @@ package publishes only `dist`, so nothing here ships.
 | `finish.sh` | `verify-all.mjs` from `$CONSUMER`, then `compose.ts`. |
 | `record-golden.ts` | Records the verifier's reads of three real anchors as the fixture the anchors-midnight suite replays (`src/__tests__/fixtures/preprod-rehearsal.json`). |
 | `wallets.json` | The public addresses of preprod wallets A and B. `openWallet` refuses a mnemonic that derives anything else. |
+| `conduct-preprod.ts` | The PoAC rehearsal: `run` issues a synthetic mandate, enforces one guarded synthetic payment through `MandateGuard` and a process trace, deploys the conduct replay checkpoint that pins the payment's rolling roots, and sends the payment's ledger 9 step proof (k=17), each transaction checked against an approved intent (payer, fee cap, preprod genesis), refused by `validateOnNode` with one proof bit flipped and accepted without, and sent at most once through `confirmedSends` and the write-ahead journal, reading and writing through 1AM. `recover`, in a fresh process, returns both receipts from the reopened journal with `recoverJournalledReceipt`, each authenticated by `verifyFinalizedTransaction` under a signed preprod checkpoint policy. The mandate, the action and their timestamps are synthetic: the replay profiles open one-digit timestamps only. |
 
 ## The node's refusals
 

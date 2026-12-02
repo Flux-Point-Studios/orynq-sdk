@@ -59,6 +59,7 @@
   },
   "devDependencies": {
     "@fluxpointstudios/orynq-sdk-conduct": "workspace:*",
+    "@midnightntwrk/ledger-v9": "1.0.0",
     "@types/node": "^20.0.0",
     "fast-check": "^4.9.0",
     "typescript": "^5.3.3",

@@ -281,6 +281,9 @@ importers:
       '@fluxpointstudios/orynq-sdk-anchors-cardano':
         specifier: workspace:*
         version: link:../anchors-cardano
+      '@fluxpointstudios/orynq-sdk-conduct':
+        specifier: workspace:*
+        version: link:../conduct
       '@fluxpointstudios/orynq-sdk-process-trace':
         specifier: workspace:*
         version: link:../process-trace
@@ -553,6 +556,9 @@ importers:
       '@fluxpointstudios/orynq-sdk-conduct':
         specifier: workspace:*
         version: link:../conduct
+      '@midnightntwrk/ledger-v9':
+        specifier: 1.0.0
+        version: 1.0.0
       '@types/node':
         specifier: ^20.0.0
         version: 20.19.39
@@ -2965,7 +2971,6 @@ packages:
 
   /@midnightntwrk/ledger-v9@1.0.0:
     resolution: {integrity: sha512-0o45+ypO1Yo2PRcP6fqp9YgqTwceNEyl+o9X81VIVWVjZNOIbK0z7ztVKxrECiPQq/WgpQWrrVu66GfLvjZZww==}
-    dev: false
 
   /@midnightntwrk/wallet-sdk-abstractions@3.0.0:
     resolution: {integrity: sha512-DuIfG3Ys8db/rEp5BsUnKBaS43pxL8numP+7h01G+rJtSLz0TkscOb3OitVzJWNGigZVCkYf76blvd0z+pwr4A==}

@@ -198,7 +198,7 @@ export async function prepareStatefulCheck(
   const operationState = ledger.ContractState.deserialize(state.serialize());
   operationState.setOperation(name, new ledger.ContractOperation());
   const context = runtime.createCircuitContext(address, coinKey, runtime.StateValue.decode(operationState.data.state.encode()), undefined);
-  const result = contract.circuits[name](context, ...args);
+  const result = contract.circuits[name]!(context, ...args);
   return preparedCheck(unit, name, module, operationState, address, result.proofData, true);
 }
 
