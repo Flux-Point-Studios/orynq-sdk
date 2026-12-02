@@ -3,6 +3,7 @@ import * as ledger from "@midnightntwrk/ledger-v8";
 import { verifyRollingHash } from "@fluxpointstudios/orynq-sdk-process-trace";
 import { describe, expect, it } from "vitest";
 import { loadUnit, prepareStatefulCheck } from "./harness.js";
+import { genesisCheckpoint, replayArguments } from "./replay.js";
 import { runCase, STEP_FIXTURE, stepOpeningOf, stepWitnessFunctions, worldOf } from "./steps.js";
 
 const compileUnit = "replay";
@@ -13,15 +14,13 @@ async function fixture(name: string, pin: "honest" | "wrong-root" | "wrong-manda
   const events = await runCase(example, 0);
   expect(await verifyRollingHash(events.map(event => event.event), events.at(-1)!.rollAfter)).toBe(true);
   const openings = events.map(event => stepOpeningOf(event, worldOf(example)));
-  const statement = openings[0].statement;
-  const roots = openings.map(opening => opening.statement.rollAfter);
-  while (roots.length < 3) roots.push(new Uint8Array(32));
+  const roots = openings.map(opening => opening.statement.rollAfter as Uint8Array);
   if (pin === "wrong-root") roots[0] = new Uint8Array(32);
   const module = await loadUnit(compileUnit);
   const coin = ledger.sampleCoinPublicKey();
   const contract = new module.Contract(stepWitnessFunctions(openings[0].witnesses));
   const initial = (contract.initialState as (...args: unknown[]) => ReturnType<typeof contract.initialState>)(
-    runtime.createConstructorContext(undefined, coin), pin === "wrong-mandate" ? new Uint8Array(32) : statement.atoms, statement.prevRollHex, roots, BigInt(openings.length),
+    runtime.createConstructorContext(undefined, coin), ...replayArguments(genesisCheckpoint(pin === "wrong-mandate" ? new Uint8Array(32) : openings[0].statement.atoms as Uint8Array, roots)),
   );
   const state = ledger.ContractState.deserialize(initial.currentContractState.serialize());
   const address = new ledger.ContractDeploy(state).address;

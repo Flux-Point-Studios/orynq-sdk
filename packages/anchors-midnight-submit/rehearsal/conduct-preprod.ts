@@ -18,7 +18,7 @@ import {
   type FinalTransaction, type MidnightSource, type SignedKnownAuthors,
 } from "@fluxpointstudios/orynq-sdk-anchors-midnight";
 import { chainView, openJournal, type AnchorKey } from "@fluxpointstudios/orynq-sdk-anchors-midnight/journal";
-import { encodeMandate, mandateCommitmentHex, type MandateV1 } from "@fluxpointstudios/orynq-sdk-conduct";
+import { CONDUCT_CHAIN_GENESIS_ROOT, CONDUCT_GENESIS_CURSOR, encodeMandate, mandateCommitmentHex, type MandateV1 } from "@fluxpointstudios/orynq-sdk-conduct";
 import { networkEndpoints } from "../src/endpoints.js";
 import { validateOnNode, type NodeValidity } from "../src/broadcast.js";
 import { recoverJournalledReceipt } from "../src/receipt-recovery.js";
@@ -30,6 +30,7 @@ import { openWallet, type OperatorWallet } from "../src/wallet.js";
 import { provingService } from "../src/zk.js";
 import { actionOf, STEP_FIXTURE, stepOpeningOf, stepWorld, traceWorld, type StepOpening, type StepWorld } from "../../midnight-prover/tests/conduct/steps.js";
 import { loadKeyedReplay, replayCall, replayDeploy, replayInitialState, replayLedger, type KeyedReplay } from "../../midnight-prover/tests/conduct/replay-ledger9.js";
+import { genesisCheckpoint } from "../../midnight-prover/tests/conduct/replay.js";
 
 const NETWORK = "preprod" as const;
 const PREPROD_GENESIS = "df831b09a8baa92badf47762ce5ac439b7e47e3ed3d39600cfdd44fad552361b";
@@ -232,7 +233,8 @@ async function runLocked(intent: Intent, intentSha256: string, cap: bigint, out:
     const runtimeNow = () => assertKnownRuntime(source, NETWORK, [LEDGER9_RUNTIME]);
     const journalling = { journal, chain, wallet, network: NETWORK, runtime: runtimeNow, pollMillis: 6_000, settleTimeoutMillis: 30 * 60_000 };
     const prove = provingService(PATHS.zk, replay.keys);
-    const atoms = opening.statement.atoms as Uint8Array, genesis = opening.statement.prevRollHex as Uint8Array, target = opening.statement.rollAfter as Uint8Array;
+    const atoms = opening.statement.atoms as Uint8Array, target = opening.statement.rollAfter as Uint8Array;
+    if (Buffer.from(opening.statement.prevRollHex as Uint8Array).toString() !== CONDUCT_GENESIS_CURSOR.traceRoot) throw new Error("the guarded payment does not open from the process-trace genesis root");
     const mandateCommitment = String(record.mandate && (record.mandate as { commitment: string }).commitment);
 
     // What a human confirms of the bytes before they leave, new or resumed from the journal, held against the approved
@@ -284,14 +286,14 @@ async function runLocked(intent: Intent, intentSha256: string, cap: bigint, out:
       deployed = { txHash: landed.txHash, height: landed.height, blockHash: landed.blockHash };
     } else {
       refuseStale("deploy.tx", "deploy-intent.json", "step.tx", "step-intent.json");
-      const state = replayInitialState(replay, { atoms, genesis, targets: [target] }, opening);
+      const state = replayInitialState(replay, genesisCheckpoint(atoms, [target]), opening);
       const ttl = ttlNow();
       const { tx, deploy } = replayDeploy(NETWORK, state, ttl);
       const address = String(deploy.address);
       const { prepared, final } = await prepare(tx, ttl, bytes => assertExact(bytes, { deploy: state, address }), parameters);
       deployment = { address, stateHex: hex(state.serialize()) };
       await released(final, async () => {
-        await confirm("conduct-replay-v1 deploy", prepared, { address, checkpoint: { mandateAtoms: sha256(atoms), genesis: hex(genesis), target: hex(target), count: 1 }, verifierKeys });
+        await confirm("conduct-replay-v1 deploy", prepared, { address, checkpoint: { mandateAtoms: sha256(atoms), height: 0, predecessor: CONDUCT_CHAIN_GENESIS_ROOT, start: CONDUCT_GENESIS_CURSOR.traceRoot, target: hex(target), count: 1 }, verifierKeys });
         log("node-validity", { what: "deploy", ...(await nodeChecks(source, final, prepared.bytes)) });
         writePrivateFile(deployFile, JSON.stringify(deployment));
         writePrivateFile(join(out, "deploy.tx"), hex(prepared.bytes));

@@ -6,14 +6,8 @@ import * as runtime from "@midnight-ntwrk/compact-runtime";
 import * as L9 from "@midnightntwrk/ledger-v9";
 import type { ProvingKeyMaterial } from "@midnightntwrk/zkir-v2";
 import type { UnitModule } from "./harness.js";
+import { replayArguments, type ReplayCheckpoint } from "./replay.js";
 import { stepWitnessFunctions, type StepOpening } from "./steps.js";
-
-/** The replay checkpoint a deployment pins: the mandate atoms, the genesis rolling root and up to three target roots. */
-export interface ReplayCheckpoint {
-  readonly atoms: Uint8Array;
-  readonly genesis: Uint8Array;
-  readonly targets: readonly Uint8Array[];
-}
 
 /** A keyed replay build: its generated contract and, per circuit, the key material compactc wrote. */
 export interface KeyedReplay {
@@ -41,11 +35,9 @@ export async function loadKeyedReplay(keyedBuild: string, pinnedBuild: string, p
 
 /** The ledger 9 contract state a replay deployment creates: the constructor's state with each circuit's verifier key. */
 export function replayInitialState({ module, keys }: KeyedReplay, checkpoint: ReplayCheckpoint, first: StepOpening): L9.ContractState {
-  if (checkpoint.targets.length < 1 || checkpoint.targets.length > 3) throw new Error("a replay checkpoint pins one to three target roots");
-  const padded = [...checkpoint.targets, ...Array.from({ length: 3 - checkpoint.targets.length }, () => new Uint8Array(32))];
   const contract = new module.Contract(stepWitnessFunctions(first.witnesses));
   const constructed = (contract.initialState as (...args: unknown[]) => { currentContractState: runtime.ContractState })(
-    runtime.createConstructorContext(undefined, "00".repeat(32)), checkpoint.atoms, checkpoint.genesis, padded, BigInt(checkpoint.targets.length),
+    runtime.createConstructorContext(undefined, "00".repeat(32)), ...replayArguments(checkpoint),
   );
   const state = new L9.ContractState();
   state.data = new L9.ChargedState(L9.StateValue.decode(constructed.currentContractState.data.state.encode() as never));

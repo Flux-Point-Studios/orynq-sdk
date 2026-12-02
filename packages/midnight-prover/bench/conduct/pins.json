@@ -16,7 +16,7 @@
     "circuits/conduct/steps.generated.compact": "2f5927226ed82e3e98d36e836e2795dd5851963e50d81d90ab354c69fac4bb8d",
     "circuits/conduct/templates/guard-event-v1.json": "48537eb87fc8d870896e0dec4b5dfade90f3067c51bee186239d2bfbe83c07ee",
     "circuits/conduct/verdict_core.compact": "bb063e92994397f84757161f4c36c94a1088945b60f40d97bf163e10b76593d1",
-    "onchain/conduct-v1/state.compact": "6d6d33b1c7584fb09c7b83ed1c3c8430881dc6e7c0af0659dfa7693efdc8a3f2",
+    "onchain/conduct-v1/state.compact": "e737b343e849189f832733face6c9196ddbe67ed4691098ef27fe7b8186d795d",
     "bench/conduct/bench.json": "a898b8833efb654da248f3ab81af31a0d2ae58386523ee67c2e124ca8a99a323",
     "scripts/conduct/bench.mjs": "4020b60bd70396023ce7125d053c159198f9a4b165978f9d7093ed0051976682",
     "scripts/conduct/template.mjs": "a547927ae4e13aec0bfbb0bbb53ea111d6e2da0d272a54d23d981ce4de7e9d63"

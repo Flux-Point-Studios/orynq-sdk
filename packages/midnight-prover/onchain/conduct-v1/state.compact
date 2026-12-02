@@ -1,26 +1,46 @@
 export sealed ledger schema: Bytes<32>;
 export sealed ledger mandate: Bytes<32>;
-export sealed ledger genesis: Bytes<64>;
+export sealed ledger height: Uint<64>;
+export sealed ledger predecessor: Bytes<32>;
 export sealed ledger targets: Vector<3, Bytes<32>>;
 export sealed ledger targetCount: Uint<64>;
 
+export ledger replayed: Uint<64>;
 export ledger nextSequence: Uint<64>;
 export ledger latestRoot: Bytes<32>;
-export ledger latestTraceSequence: Uint<64>;
+export ledger nextTraceSequence: Uint<64>;
 export ledger lastTimestamp: Uint<64>;
 export ledger lastGuardClock: Uint<64>;
 export ledger windowIndex: Uint<64>;
 export ledger spent: Uint<64>;
 export ledger complete: Boolean;
 
-constructor(atoms: Bytes<32>, start: Bytes<64>, roots: Vector<3, Bytes<32>>, count: Uint<64>) {
+export struct ReplayCursor {
+  traceRoot: Bytes<32>,
+  nextGuardSequence: Uint<64>,
+  nextTraceSequence: Uint<64>,
+  windowIndex: Uint<64>,
+  spent: Uint<64>,
+  lastTimestamp: Uint<64>,
+  lastGuardClock: Uint<64>
+}
+
+constructor(atoms: Bytes<32>, position: Uint<64>, previous: Bytes<32>, start: ReplayCursor, roots: Vector<3, Bytes<32>>, count: Uint<64>) {
   assert(count > 0 && count <= 3, "checkpoint size outside replay profile");
   schema = pad(32, "orynq:conduct-replay:v1");
   mandate = disclose(atoms);
-  genesis = disclose(start);
+  height = disclose(position);
+  predecessor = disclose(previous);
   targets = disclose(roots);
   targetCount = disclose(count);
-  nextSequence = 0;
+  const s = disclose(start);
+  nextSequence = s.nextGuardSequence;
+  latestRoot = s.traceRoot;
+  nextTraceSequence = s.nextTraceSequence;
+  windowIndex = s.windowIndex;
+  spent = s.spent;
+  lastTimestamp = s.lastTimestamp;
+  lastGuardClock = s.lastGuardClock;
 }
 
 circuit advance(step: ConductStep, amount: Uint<64>, eventTime: Uint<64>, enforcedAt: Uint<64>): [] {
@@ -30,13 +50,9 @@ circuit advance(step: ConductStep, amount: Uint<64>, eventTime: Uint<64>, enforc
   assert(!complete, "checkpoint replay complete");
   assert(s.dataSeq == nextSequence, "noncontiguous guard sequence");
   assert(s.atoms == mandate, "mandate does not match checkpoint");
-  if (nextSequence == 0) {
-    assert(s.prevRollHex == genesis, "genesis root mismatch");
-  } else {
-    hexOfBytes(s.prevRollHex as Vector<64, Uint<8>>, latestRoot as Vector<32, Uint<8>>);
-    assert(s.traceSeq > latestTraceSequence, "trace sequence must advance");
-  }
-  const expectedRoot = nextSequence == 0 ? targets[0] : (nextSequence == 1 ? targets[1] : targets[2]);
+  hexOfBytes(s.prevRollHex as Vector<64, Uint<8>>, latestRoot as Vector<32, Uint<8>>);
+  assert(s.traceSeq >= nextTraceSequence, "trace sequence must advance");
+  const expectedRoot = replayed == 0 ? targets[0] : (replayed == 1 ? targets[1] : targets[2]);
   assert(s.rollAfter == expectedRoot, "checkpoint target root mismatch");
   assert(timestamp >= lastTimestamp && guardClock >= lastGuardClock, "clock moved backwards");
   assert(s.windowIndex >= windowIndex, "window moved backwards");
@@ -48,7 +64,8 @@ circuit advance(step: ConductStep, amount: Uint<64>, eventTime: Uint<64>, enforc
   lastTimestamp = disclose(timestamp);
   lastGuardClock = disclose(guardClock);
   latestRoot = disclose(s.rollAfter);
-  latestTraceSequence = disclose(s.traceSeq);
-  complete = disclose(s.dataSeq + 1 == targetCount);
+  nextTraceSequence = disclose((s.traceSeq + 1) as Uint<64>);
+  complete = disclose(replayed + 1 == targetCount);
+  replayed = disclose((replayed + 1) as Uint<64>);
   nextSequence = disclose((s.dataSeq + 1) as Uint<64>);
 }

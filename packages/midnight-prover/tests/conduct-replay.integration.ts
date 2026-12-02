@@ -10,6 +10,7 @@ import * as ledger from "@midnightntwrk/ledger-v8";
 import { provingProvider } from "@midnightntwrk/zkir-v2";
 import { runCase, STEP_FIXTURE, stepOpeningOf, stepWitnessFunctions, worldOf } from "./conduct/steps.js";
 import type { UnitModule } from "./conduct/harness.js";
+import { genesisCheckpoint, replayArguments } from "./conduct/replay.js";
 
 const [buildArgument, paramsArgument] = process.argv.slice(2);
 assert(buildArgument && paramsArgument, "supply keyed Compact output and the local proving parameter directory");
@@ -45,8 +46,8 @@ const coin = ledger.sampleCoinPublicKey();
 const [first] = openings;
 const initial = new module.Contract(stepWitnessFunctions(first.witnesses));
 const initialState = (initial.initialState as (...args: unknown[]) => ReturnType<typeof initial.initialState>)(
-  runtime.createConstructorContext(undefined, coin), first.statement.atoms, first.statement.prevRollHex,
-  openings.map(opening => opening.statement.rollAfter), BigInt(openings.length),
+  runtime.createConstructorContext(undefined, coin),
+  ...replayArguments(genesisCheckpoint(first.statement.atoms as Uint8Array, openings.map(opening => opening.statement.rollAfter as Uint8Array))),
 );
 const template = ledger.ContractState.deserialize(initialState.currentContractState.serialize());
 for (const [name, key] of keys) {

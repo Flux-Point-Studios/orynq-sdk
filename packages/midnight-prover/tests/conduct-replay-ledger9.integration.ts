@@ -7,6 +7,7 @@ import * as L9 from "@midnightntwrk/ledger-v9";
 import { provingProvider } from "@midnightntwrk/zkir-v2";
 import { runCase, STEP_FIXTURE, stepOpeningOf, worldOf } from "./conduct/steps.js";
 import { loadKeyedReplay, replayCall, replayDeploy, replayInitialState } from "./conduct/replay-ledger9.js";
+import { genesisCheckpoint } from "./conduct/replay.js";
 
 // Ledger 9 rehearsal of the conduct replay: the keyed build is deployed and each step called, with a real k=17 proof,
 // on a local ledger 9 state, and a replayed call is refused without changing the checkpoint. The ledger's WASM build
@@ -31,7 +32,7 @@ const provider: L9.ProvingProvider = { check: (p, l) => zkir.check(p, l), prove:
 const example = STEP_FIXTURE.cases.find(entry => entry.name === "cumulative")!;
 const openings = (await runCase(example, 0)).map(event => stepOpeningOf(event, worldOf(example)));
 const [first] = openings;
-const checkpoint = { atoms: first!.statement.atoms as Uint8Array, genesis: first!.statement.prevRollHex as Uint8Array, targets: openings.map(o => o.statement.rollAfter as Uint8Array) };
+const checkpoint = genesisCheckpoint(first!.statement.atoms as Uint8Array, openings.map(o => o.statement.rollAfter as Uint8Array));
 
 const network = "undeployed";
 const now = new Date();
