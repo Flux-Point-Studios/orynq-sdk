@@ -3,9 +3,10 @@ import { getGenesisHash } from "@fluxpointstudios/orynq-sdk-process-trace";
 import { ed25519 } from "@noble/curves/ed25519.js";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
-  CONDUCT_CHAIN_GENESIS_ROOT, CONDUCT_GENESIS_CURSOR, conductCheckpointDigest, conductCheckpointFollows, conductCheckpointRoot, conductCheckpointSigners,
-  conductCursorsEqual, conductVerifierKeysDigest, verifyConductCheckpoint, verifyConductCheckpointChain,
-  type ConductCheckpointV1, type ConductCheckpointTrust, type ConductCheckpointSignature, type ConductReplayCursor,
+  authorizeConductCheckpoint, CONDUCT_CHAIN_GENESIS_ROOT, CONDUCT_GENESIS_CURSOR, conductCheckpointBodyDigest, conductCheckpointDigest,
+  conductCheckpointFollows, conductCheckpointRoot, conductCheckpointSigners, conductCursorsEqual, conductOperatorSigned, conductTrustDigest,
+  conductVerifierKeysDigest, verifyConductCheckpoint, verifyConductCheckpointChain,
+  type ConductCheckpointV1, type ConductCheckpointTrust, type ConductCheckpointSignature, type ConductReplayCursor, type ConductSigner,
 } from "../src/index.js";
 
 const fromSeed = (seed: number) => {
@@ -231,5 +232,54 @@ describe("conduct checkpoint chain", () => {
     expect(verifyConductCheckpointChain([links[0]!, { checkpoint: second, endorsements: quorum(second).slice(1) }], three)).toBe(false);
     expect(verifyConductCheckpointChain([{ checkpoint, endorsements: [signBy(0, three)] }, links[1]!], three)).toBe(false);
     expect(verifyConductCheckpointChain([links[1]!, links[0]!], three)).toBe(false);
+  });
+});
+
+describe("conduct checkpoint policy and operator authorization", () => {
+  it("digests a trust policy by threshold and sorted roster, and refuses one an endorsement digest would refuse", () => {
+    expect(conductTrustDigest(trust)).toBe("29758bda80dcb0146ec9eaa5c9137825f5f050aa423d53ccb4ae436018d42ef0");
+    expect(conductTrustDigest({ ...trust, publicKeys: [...trust.publicKeys].reverse() })).toBe(conductTrustDigest(trust));
+    expect(conductTrustDigest(three)).not.toBe(conductTrustDigest(trust));
+    expect(conductTrustDigest({ ...three, threshold: 3 })).not.toBe(conductTrustDigest(three));
+    expect(() => conductTrustDigest({ ...three, threshold: 1 })).toThrow(/threshold/);
+    expect(() => conductTrustDigest({ publicKeys: ["00".repeat(32)], threshold: 1 })).toThrow();
+  });
+
+  it("digests a checkpoint body over every field but the endorsements, under its own domain", () => {
+    expect(Buffer.from(conductCheckpointBodyDigest(checkpoint)).toString("hex")).toBe("561532374cbfb23be0e27b813370c56f452b8a862e7add104d12c52697f693ed");
+    for (const [field, changed] of rebindings(second)) {
+      expect(Buffer.from(conductCheckpointBodyDigest(changed)).equals(Buffer.from(conductCheckpointBodyDigest(second))), field).toBe(false);
+    }
+    expect(Buffer.from(conductCheckpointBodyDigest(checkpoint)).equals(Buffer.from(conductCheckpointDigest(checkpoint, trust)))).toBe(false);
+  });
+
+  it("an operator authorizes one body per mandate and height, re-signs that body, and a signature verifies only for its key and body", async () => {
+    const operatorKey = fromSeed(21);
+    const claimed = new Map<string, string>();
+    let signed = 0;
+    const operator: ConductSigner = {
+      publicKey: operatorKey.publicKey,
+      claim: (position, digest) => {
+        if (!claimed.has(position)) claimed.set(position, digest);
+        return claimed.get(position)!;
+      },
+      sign: digest => { signed += 1; return new Uint8Array(sign(null, digest, operatorKey.privateKey)); },
+    };
+    const signature = await authorizeConductCheckpoint(operator, checkpoint);
+    expect(conductOperatorSigned(checkpoint, operatorKey.publicKey, signature)).toBe(true);
+    expect(await authorizeConductCheckpoint(operator, checkpoint)).toBe(signature);
+    expect([...claimed]).toEqual([[`${checkpoint.mandateCommitment}:0`, Buffer.from(conductCheckpointBodyDigest(checkpoint)).toString("hex")]]);
+    for (const other of [{ ...checkpoint, guardRunId: "run-2" }, { ...checkpoint, end: { ...checkpoint.end, spent: 4n } }]) {
+      await expect(authorizeConductCheckpoint(operator, other)).rejects.toThrow(/already authorized another checkpoint/);
+    }
+    expect(signed).toBe(2);
+    await expect(authorizeConductCheckpoint(operator, second)).resolves.toBeTypeOf("string");
+    expect(conductOperatorSigned({ ...checkpoint, provider: "other" }, operatorKey.publicKey, signature)).toBe(false);
+    expect(conductOperatorSigned(checkpoint, keys[0]!.publicKey, signature)).toBe(false);
+    expect(conductOperatorSigned(checkpoint, operatorKey.publicKey, signature.toUpperCase())).toBe(false);
+    expect(conductOperatorSigned(checkpoint, "00".repeat(32), signature)).toBe(false);
+    expect(conductOperatorSigned(checkpoint, operatorKey.publicKey, undefined as never)).toBe(false);
+    await expect(authorizeConductCheckpoint({ ...operator, claim: () => { throw new Error("disk full"); } }, second)).rejects.toThrow(/disk full/);
+    await expect(authorizeConductCheckpoint({ ...operator, publicKey: keys[0]!.publicKey }, { ...second, height: 2n, predecessorRoot: "ab".repeat(32) })).rejects.toThrow(/signature/);
   });
 });

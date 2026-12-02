@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import { ed25519 } from "@noble/curves/ed25519.js";
 import { hexToBytes } from "./bytes.js";
-import { cborEncode } from "./cbor.js";
+import { cborEncode, type CborValue } from "./cbor.js";
 
 /**
  * Where a replay stands between two guard events, as the conduct replay contract's ledger holds it: the trace's rolling
@@ -61,6 +61,8 @@ export const CONDUCT_GENESIS_CURSOR: ConductReplayCursor = Object.freeze({
 
 const DOMAIN = "orynq:conduct:checkpoint:v1";
 const KEYS_DOMAIN = "orynq:conduct:verifier-keys:v1";
+const TRUST_DOMAIN = "orynq:conduct:trust:v1";
+const BODY_DOMAIN = "orynq:conduct:checkpoint-body:v1";
 const ROOT_DOMAIN = "orynq:conduct:checkpoint-root:v1";
 const U64_MAX = (1n << 64n) - 1n;
 // The longest endorsement list verification reads, as entries per roster key.
@@ -112,11 +114,8 @@ export function conductCheckpointRoot(checkpoint: ConductCheckpointV1): string {
   return createHash("sha256").update(cborEncode(body)).digest("hex");
 }
 
-/**
- * The SHA-256 digest of a domain-tagged canonical CBOR array of the checkpoint's context, its mandate, height,
- * predecessor root and root, and the pinned quorum policy. The threshold must exceed half the roster.
- */
-export function conductCheckpointDigest(checkpoint: ConductCheckpointV1, trust: ConductCheckpointTrust): Uint8Array {
+// The threshold and lexicographically sorted raw public keys of a trust policy whose threshold exceeds half its roster.
+function trustBody(trust: ConductCheckpointTrust): [bigint, Uint8Array[]] {
   const { threshold, publicKeys } = trust;
   if (!Array.isArray(publicKeys) || !Number.isSafeInteger(threshold) || 2 * threshold <= publicKeys.length ||
       threshold > publicKeys.length || new Set(publicKeys).size !== publicKeys.length) {
@@ -127,14 +126,39 @@ export function conductCheckpointDigest(checkpoint: ConductCheckpointV1, trust: 
     requirePrimeOrderPoint(bytes);
     return bytes;
   });
-  const { network, contractAddress, provider, guardRunId, mandateCommitment, height, predecessorRoot,
-    verifierKeysDigest, measurementDigest } = checkpoint;
-  const body = cborEncode([
-    DOMAIN, identifier(network), identifier(contractAddress), identifier(provider), identifier(guardRunId),
-    hex(mandateCommitment, 32), u64(height, "height"), hex(predecessorRoot, 32), hex(conductCheckpointRoot(checkpoint), 32),
-    hex(verifierKeysDigest, 32), hex(measurementDigest, 32), BigInt(threshold), roster,
-  ]);
-  return new Uint8Array(createHash("sha256").update(body).digest());
+  return [BigInt(threshold), roster];
+}
+
+// The checkpoint's context, mandate, height, predecessor root and root, in the order both of its digests carry them.
+function bodyFields(checkpoint: ConductCheckpointV1): CborValue[] {
+  const { network, contractAddress, provider, guardRunId, mandateCommitment, height, predecessorRoot, verifierKeysDigest, measurementDigest } = checkpoint;
+  return [
+    identifier(network), identifier(contractAddress), identifier(provider), identifier(guardRunId), hex(mandateCommitment, 32), u64(height, "height"),
+    hex(predecessorRoot, 32), hex(conductCheckpointRoot(checkpoint), 32), hex(verifierKeysDigest, 32), hex(measurementDigest, 32),
+  ];
+}
+
+/**
+ * The SHA-256 digest of a domain-tagged canonical CBOR array of the checkpoint's context, its mandate, height,
+ * predecessor root and root, and the pinned quorum policy. The threshold must exceed half the roster.
+ */
+export function conductCheckpointDigest(checkpoint: ConductCheckpointV1, trust: ConductCheckpointTrust): Uint8Array {
+  const policy = trustBody(trust);
+  return new Uint8Array(createHash("sha256").update(cborEncode([DOMAIN, ...bodyFields(checkpoint), ...policy])).digest());
+}
+
+/** The hex SHA-256 of the canonical CBOR array of `orynq:conduct:trust:v1`, the threshold and the sorted raw roster. */
+export function conductTrustDigest(trust: ConductCheckpointTrust): string {
+  return createHash("sha256").update(cborEncode([TRUST_DOMAIN, ...trustBody(trust)])).digest("hex");
+}
+
+/**
+ * What a mandate's operator signs to authorize a checkpoint: the SHA-256 of the canonical CBOR array of
+ * `orynq:conduct:checkpoint-body:v1` and every checkpoint field but the endorsements (its context, mandate, height,
+ * predecessor root, and through its root both cursors).
+ */
+export function conductCheckpointBodyDigest(checkpoint: ConductCheckpointV1): Uint8Array {
+  return new Uint8Array(createHash("sha256").update(cborEncode([BODY_DOMAIN, ...bodyFields(checkpoint)])).digest());
 }
 
 /**
@@ -222,4 +246,43 @@ export function verifyConductCheckpoint(
 export function verifyConductCheckpointChain(links: readonly ConductCheckpointLink[], trust: ConductCheckpointTrust): boolean {
   return Array.isArray(links) && links.length > 0 && links.every((link, index) => typeof link === "object" && link !== null &&
     verifyConductCheckpoint(link.checkpoint, trust, link.endorsements, index === 0 ? null : links[index - 1]!.checkpoint));
+}
+
+/** One key's signing side: an endorser's, or a mandate operator's. */
+export interface ConductSigner {
+  readonly publicKey: string;
+  /**
+   * Records `digest` as what this key signed at `position` (`<mandateCommitment>:<height>`) unless one is already
+   * recorded there, and returns the one recorded there. It must be atomic and durable before it returns.
+   */
+  readonly claim: (position: string, digest: string) => string | Promise<string>;
+  /** Signs the 32-byte digest with the Ed25519 key behind `publicKey`. */
+  readonly sign: (digest: Uint8Array) => Uint8Array | Promise<Uint8Array>;
+}
+
+/** Whether `signature` is `operatorPublicKey`'s strict Ed25519 signature over the checkpoint's body digest. */
+export function conductOperatorSigned(checkpoint: ConductCheckpointV1, operatorPublicKey: string, signature: string): boolean {
+  try {
+    requirePrimeOrderPoint(hex(operatorPublicKey, 32));
+    return typeof signature === "string" && signsDigest(conductCheckpointBodyDigest(checkpoint), new Set([operatorPublicKey]), operatorPublicKey, signature);
+  } catch (error) {
+    if (error instanceof Error) return false;
+    throw error;
+  }
+}
+
+/**
+ * The mandate operator's authorization of a checkpoint: it records the checkpoint's body digest at its mandate and
+ * height, refusing when another body is recorded there, and signs the body digest. A retry of the same body signs it
+ * again; an operator that signed two bodies at one position could freeze its own chain there.
+ */
+export async function authorizeConductCheckpoint(operator: ConductSigner, checkpoint: ConductCheckpointV1): Promise<string> {
+  const digest = conductCheckpointBodyDigest(checkpoint);
+  const recorded = Buffer.from(digest).toString("hex");
+  if (await operator.claim(`${checkpoint.mandateCommitment}:${checkpoint.height}`, recorded) !== recorded) {
+    throw new Error(`This operator already authorized another checkpoint at height ${checkpoint.height} of mandate ${checkpoint.mandateCommitment}`);
+  }
+  const signature = Buffer.from(await operator.sign(digest)).toString("hex");
+  if (!conductOperatorSigned(checkpoint, operator.publicKey, signature)) throw new Error("The signer returned no valid signature for the operator's key");
+  return signature;
 }

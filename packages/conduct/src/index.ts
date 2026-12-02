@@ -89,13 +89,17 @@ export type { GuardConfig, GuardEventSink } from "./guard.js";
 export type { DenialReason, GuardDecision } from "./verdict.js";
 
 export {
+  authorizeConductCheckpoint,
   CONDUCT_CHAIN_GENESIS_ROOT,
   CONDUCT_GENESIS_CURSOR,
+  conductCheckpointBodyDigest,
   conductCheckpointDigest,
   conductCheckpointFollows,
   conductCheckpointRoot,
   conductCheckpointSigners,
   conductCursorsEqual,
+  conductOperatorSigned,
+  conductTrustDigest,
   conductVerifierKeysDigest,
   verifyConductCheckpoint,
   verifyConductCheckpointChain,
@@ -106,4 +110,5 @@ export type {
   ConductCheckpointTrust,
   ConductCheckpointV1,
   ConductReplayCursor,
+  ConductSigner,
 } from "./checkpoint.js";
