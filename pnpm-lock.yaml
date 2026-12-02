@@ -39,6 +39,10 @@ overrides:
   effect: 3.22.4
   '@hono/node-server@2': ^2.1.3
   qs@6: ^6.16.1
+  cross-spawn@7: ^7.1.0
+  ws@8: ^8.23.0
+  ws@7: ^7.5.14
+  http-proxy-middleware@2: ^2.0.12
 
 patchedDependencies:
   braces@3.0.3:
@@ -166,8 +170,8 @@ importers:
         specifier: 4.1.12
         version: 4.1.12(@types/node@20.19.39)(@vitest/coverage-v8@4.1.12)(vite@8.3.3)
       ws:
-        specifier: 8.21.0
-        version: 8.21.0
+        specifier: ^8.23.0
+        version: 8.23.1
 
   packages/anchors-midnight:
     dependencies:
@@ -240,13 +244,13 @@ importers:
         version: 4.0.0
       '@midnightntwrk/wallet-sdk-capabilities':
         specifier: 4.0.0
-        version: 4.0.0(ws@8.21.0)
+        version: 4.0.0(ws@8.23.1)
       '@midnightntwrk/wallet-sdk-dust-wallet':
         specifier: 5.0.0
-        version: 5.0.0(ws@8.21.0)
+        version: 5.0.0(ws@8.23.1)
       '@midnightntwrk/wallet-sdk-facade':
         specifier: 5.0.0
-        version: 5.0.0(ws@8.21.0)
+        version: 5.0.0(ws@8.23.1)
       '@midnightntwrk/wallet-sdk-hd':
         specifier: 4.0.0
         version: 4.0.0
@@ -255,10 +259,10 @@ importers:
         version: 2.0.0
       '@midnightntwrk/wallet-sdk-shielded':
         specifier: 4.0.0
-        version: 4.0.0(ws@8.21.0)
+        version: 4.0.0(ws@8.23.1)
       '@midnightntwrk/wallet-sdk-unshielded-wallet':
         specifier: 4.0.0
-        version: 4.0.0(ws@8.21.0)
+        version: 4.0.0(ws@8.23.1)
       '@midnightntwrk/zkir-v2':
         specifier: 2.2.0
         version: 2.2.0
@@ -507,8 +511,8 @@ importers:
         specifier: ^4.18.2
         version: 4.22.3
       http-proxy-middleware:
-        specifier: ^2.0.6
-        version: 2.0.10(@types/express@4.17.25)
+        specifier: ^2.0.12
+        version: 2.0.12(@types/express@4.17.25)
     devDependencies:
       '@types/cors':
         specifier: ^2.8.17
@@ -1327,10 +1331,10 @@ packages:
       bech32: 2.0.0
       cross-fetch: 3.2.0
       fastq: 1.20.3
-      isomorphic-ws: 4.0.1(ws@7.5.13)
+      isomorphic-ws: 4.0.1(ws@7.5.14)
       nanoid: 3.3.19
       ts-custom-error: 3.3.1
-      ws: 7.5.13
+      ws: 7.5.14
     transitivePeerDependencies:
       - bufferutil
       - encoding
@@ -2986,13 +2990,13 @@ packages:
       '@subsquid/scale-codec': 4.0.1
     dev: false
 
-  /@midnightntwrk/wallet-sdk-capabilities@4.0.0(ws@8.21.0):
+  /@midnightntwrk/wallet-sdk-capabilities@4.0.0(ws@8.23.1):
     resolution: {integrity: sha512-7aXFYyELPp7qkRzT9qi1rXd1Je6QYehrBomiJt4k/NlDozKBiV2vM/wQeLsDfyuvgJc/Njcb0jDRnpzAR2GdMg==}
     dependencies:
       '@midnightntwrk/ledger-v8': 8.1.3
       '@midnightntwrk/ledger-v9': 1.0.0
       '@midnightntwrk/wallet-sdk-abstractions': 3.0.0
-      '@midnightntwrk/wallet-sdk-indexer-client': 2.0.0(ws@8.21.0)
+      '@midnightntwrk/wallet-sdk-indexer-client': 2.0.0(ws@8.23.1)
       '@midnightntwrk/wallet-sdk-node-client': 2.0.0(@midnightntwrk/ledger-v9@1.0.0)(@midnightntwrk/wallet-sdk-prover-client@2.0.0)
       '@midnightntwrk/wallet-sdk-prover-client': 2.0.0
       '@midnightntwrk/wallet-sdk-utilities': 1.3.0
@@ -3011,15 +3015,15 @@ packages:
       - ws
     dev: false
 
-  /@midnightntwrk/wallet-sdk-dust-wallet@5.0.0(ws@8.21.0):
+  /@midnightntwrk/wallet-sdk-dust-wallet@5.0.0(ws@8.23.1):
     resolution: {integrity: sha512-xnvl7xoEtMGXuEgZnUobAWFJH08feD5IcJG13vuX+a9uGmKnIo3SVxT5yMXd5AglLzbI8ZLTMGs2kHYe7gEaDg==}
     dependencies:
       '@midnightntwrk/ledger-v8': 8.1.3
       '@midnightntwrk/ledger-v9': 1.0.0
       '@midnightntwrk/wallet-sdk-abstractions': 3.0.0
       '@midnightntwrk/wallet-sdk-address-format': 4.0.0
-      '@midnightntwrk/wallet-sdk-capabilities': 4.0.0(ws@8.21.0)
-      '@midnightntwrk/wallet-sdk-indexer-client': 2.0.0(ws@8.21.0)
+      '@midnightntwrk/wallet-sdk-capabilities': 4.0.0(ws@8.23.1)
+      '@midnightntwrk/wallet-sdk-indexer-client': 2.0.0(ws@8.23.1)
       '@midnightntwrk/wallet-sdk-runtime': 2.0.0
       '@midnightntwrk/wallet-sdk-utilities': 1.3.0
       effect: 3.22.4
@@ -3036,19 +3040,19 @@ packages:
       - ws
     dev: false
 
-  /@midnightntwrk/wallet-sdk-facade@5.0.0(ws@8.21.0):
+  /@midnightntwrk/wallet-sdk-facade@5.0.0(ws@8.23.1):
     resolution: {integrity: sha512-hlqF3/sCHClCSRE2tp6MplQOrk2GGdthDI/7HnsZDhEB5RUJyDLdr84/8DC6bX6BdWOM8Ujx8BJRaon7rZeKNg==}
     dependencies:
       '@midnightntwrk/ledger-v8': 8.1.3
       '@midnightntwrk/ledger-v9': 1.0.0
       '@midnightntwrk/wallet-sdk-abstractions': 3.0.0
       '@midnightntwrk/wallet-sdk-address-format': 4.0.0
-      '@midnightntwrk/wallet-sdk-capabilities': 4.0.0(ws@8.21.0)
-      '@midnightntwrk/wallet-sdk-dust-wallet': 5.0.0(ws@8.21.0)
+      '@midnightntwrk/wallet-sdk-capabilities': 4.0.0(ws@8.23.1)
+      '@midnightntwrk/wallet-sdk-dust-wallet': 5.0.0(ws@8.23.1)
       '@midnightntwrk/wallet-sdk-hd': 4.0.0
-      '@midnightntwrk/wallet-sdk-indexer-client': 2.0.0(ws@8.21.0)
-      '@midnightntwrk/wallet-sdk-shielded': 4.0.0(ws@8.21.0)
-      '@midnightntwrk/wallet-sdk-unshielded-wallet': 4.0.0(ws@8.21.0)
+      '@midnightntwrk/wallet-sdk-indexer-client': 2.0.0(ws@8.23.1)
+      '@midnightntwrk/wallet-sdk-shielded': 4.0.0(ws@8.23.1)
+      '@midnightntwrk/wallet-sdk-unshielded-wallet': 4.0.0(ws@8.23.1)
       '@midnightntwrk/wallet-sdk-utilities': 1.3.0
       effect: 3.22.4
       rxjs: 7.8.2
@@ -3071,7 +3075,7 @@ packages:
       '@scure/bip39': 2.0.1
     dev: false
 
-  /@midnightntwrk/wallet-sdk-indexer-client@2.0.0(ws@8.21.0):
+  /@midnightntwrk/wallet-sdk-indexer-client@2.0.0(ws@8.23.1):
     resolution: {integrity: sha512-mAWXvsYQTQ+rStI8ipmxlsNpASADypG+cW2isBPrzSlL3uI6xIbVTYTfkIlyFIvX3ZdZXuhD9aYvSAdOCcLqxQ==}
     dependencies:
       '@graphql-typed-document-node/core': 3.2.0(graphql@17.1.0)
@@ -3080,7 +3084,7 @@ packages:
       fflate: 0.8.3
       graphql: 17.1.0
       graphql-http: 1.23.1(graphql@17.1.0)
-      graphql-ws: 6.3.0(graphql@17.1.0)(ws@8.21.0)
+      graphql-ws: 6.3.0(graphql@17.1.0)(ws@8.23.1)
     transitivePeerDependencies:
       - '@fastify/websocket'
       - crossws
@@ -3144,15 +3148,15 @@ packages:
       rxjs: 7.8.2
     dev: false
 
-  /@midnightntwrk/wallet-sdk-shielded@4.0.0(ws@8.21.0):
+  /@midnightntwrk/wallet-sdk-shielded@4.0.0(ws@8.23.1):
     resolution: {integrity: sha512-E95ju0VvMBl8El2HfCW76bOU4qnQSiNeaTx80bRPUFUiQG9ofsuz90EZanlqCYwYfrq5jSFaCvazGMlD+h+Q6w==}
     dependencies:
       '@midnightntwrk/ledger-v8': 8.1.3
       '@midnightntwrk/ledger-v9': 1.0.0
       '@midnightntwrk/wallet-sdk-abstractions': 3.0.0
       '@midnightntwrk/wallet-sdk-address-format': 4.0.0
-      '@midnightntwrk/wallet-sdk-capabilities': 4.0.0(ws@8.21.0)
-      '@midnightntwrk/wallet-sdk-indexer-client': 2.0.0(ws@8.21.0)
+      '@midnightntwrk/wallet-sdk-capabilities': 4.0.0(ws@8.23.1)
+      '@midnightntwrk/wallet-sdk-indexer-client': 2.0.0(ws@8.23.1)
       '@midnightntwrk/wallet-sdk-runtime': 2.0.0
       '@midnightntwrk/wallet-sdk-utilities': 1.3.0
       effect: 3.22.4
@@ -3169,15 +3173,15 @@ packages:
       - ws
     dev: false
 
-  /@midnightntwrk/wallet-sdk-unshielded-wallet@4.0.0(ws@8.21.0):
+  /@midnightntwrk/wallet-sdk-unshielded-wallet@4.0.0(ws@8.23.1):
     resolution: {integrity: sha512-JLvfcgIw7jPqXs6qZx36SfQyieSIA3XD849dxFJGMTQWtn2W6EMrbP7HxXuLLxH4WtG8nkymB4k9KCKcdyrUWw==}
     dependencies:
       '@midnightntwrk/ledger-v8': 8.1.3
       '@midnightntwrk/ledger-v9': 1.0.0
       '@midnightntwrk/wallet-sdk-abstractions': 3.0.0
       '@midnightntwrk/wallet-sdk-address-format': 4.0.0
-      '@midnightntwrk/wallet-sdk-capabilities': 4.0.0(ws@8.21.0)
-      '@midnightntwrk/wallet-sdk-indexer-client': 2.0.0(ws@8.21.0)
+      '@midnightntwrk/wallet-sdk-capabilities': 4.0.0(ws@8.23.1)
+      '@midnightntwrk/wallet-sdk-indexer-client': 2.0.0(ws@8.23.1)
       '@midnightntwrk/wallet-sdk-runtime': 2.0.0
       '@midnightntwrk/wallet-sdk-utilities': 1.3.0
       effect: 3.22.4
@@ -3219,7 +3223,7 @@ packages:
       ajv-formats: 3.0.1(ajv@8.18.0)
       content-type: 1.0.5
       cors: 2.8.6
-      cross-spawn: 7.0.6
+      cross-spawn: 7.1.2
       eventsource: 3.0.7
       eventsource-parser: 3.0.7
       express: 5.2.1
@@ -4247,7 +4251,7 @@ packages:
     dependencies:
       '@polkadot/x-global': 13.5.9
       tslib: 2.8.1
-      ws: 8.22.0
+      ws: 8.23.1
     transitivePeerDependencies:
       - bufferutil
       - utf-8-validate
@@ -4259,7 +4263,7 @@ packages:
     dependencies:
       '@polkadot/x-global': 14.0.3
       tslib: 2.8.1
-      ws: 8.21.0
+      ws: 8.23.1
     transitivePeerDependencies:
       - bufferutil
       - utf-8-validate
@@ -5805,8 +5809,8 @@ packages:
       - encoding
     dev: true
 
-  /cross-spawn@7.0.6:
-    resolution: {integrity: sha512-uV2QOWP2nWzsy2aMp8aRibhi9dlzF5Hgh5SHaB9OiTGEyDTiJJyx0uy51QXdyWbtAHNua4XJzUKca3OzKUd3vA==}
+  /cross-spawn@7.1.2:
+    resolution: {integrity: sha512-8BPK2r+sKWC8sDinRwLwrFMq2lXTBBwzYYEB9LiCznfMurOi4FOvQflq3XOLGG+HPdMSVpe+k/s96+AtDEOgPg==}
     engines: {node: '>= 8'}
     dependencies:
       path-key: 3.1.1
@@ -6041,7 +6045,7 @@ packages:
       '@ungap/structured-clone': 1.3.0
       ajv: 6.14.0
       chalk: 4.1.2
-      cross-spawn: 7.0.6
+      cross-spawn: 7.1.2
       debug: 4.4.3
       doctrine: 3.0.0
       escape-string-regexp: 4.0.0
@@ -6475,7 +6479,7 @@ packages:
     resolution: {integrity: sha512-gIXjKqtFuWEgzFRJA9WCQeSJLZDjgJUOMCMzxtvFq/37KojM1BFGufqsCy0r4qSQmYLsZYMeyRqzIWOMup03sw==}
     engines: {node: '>=14'}
     dependencies:
-      cross-spawn: 7.0.6
+      cross-spawn: 7.1.2
       signal-exit: 4.1.0
     dev: true
 
@@ -6670,14 +6674,14 @@ packages:
       graphql: 17.1.0
     dev: false
 
-  /graphql-ws@6.3.0(graphql@17.1.0)(ws@8.21.0):
+  /graphql-ws@6.3.0(graphql@17.1.0)(ws@8.23.1):
     resolution: {integrity: sha512-qBAXPtFjWHF3QypDyNcBp8Rycd+rmofxUSJsu3bGI9QMMq7pImKBSLSg9hZ2ojIMbJ54T/LPjKBIeOUoJbNBnQ==}
     engines: {node: '>=20'}
     peerDependencies:
       '@fastify/websocket': ^10 || ^11
       crossws: ~0.3 || ~0.4
       graphql: ^15.10.1 || ^16 || ^17
-      ws: ^8
+      ws: ^8.23.0
     peerDependenciesMeta:
       '@fastify/websocket':
         optional: true
@@ -6687,7 +6691,7 @@ packages:
         optional: true
     dependencies:
       graphql: 17.1.0
-      ws: 8.21.0
+      ws: 8.23.1
     dev: false
 
   /graphql@17.1.0:
@@ -6772,8 +6776,8 @@ packages:
       statuses: 2.0.2
       toidentifier: 1.0.1
 
-  /http-proxy-middleware@2.0.10(@types/express@4.17.25):
-    resolution: {integrity: sha512-RKzRWNPxUZqbuk3BC5mGVJbBnWgr+diEnjJexIOytFbBzDy88Fbh/YvBr3DsNrl1jYAfjWfpATEv0NO35FDuPQ==}
+  /http-proxy-middleware@2.0.12(@types/express@4.17.25):
+    resolution: {integrity: sha512-XlshaD1JTph+1Itj2B+m+zrVaMKmdYkE+452U+scHCsQgL2eXpjGliTmHLZi8Ly5/w86IC9ZGrOYTuzTyUMxAg==}
     engines: {node: '>=12.0.0'}
     peerDependencies:
       '@types/express': ^4.17.13
@@ -6985,20 +6989,20 @@ packages:
     resolution: {integrity: sha512-9JPDgCN4B7QPkLtYAAOrEuAWvP9rWvR5offAr0/SeF046wIkglqH3VXgYYP6NcsKslH80UIVgmPqNe3j7tG2ng==}
     engines: {node: '>=12'}
 
-  /isomorphic-ws@4.0.1(ws@7.5.13):
+  /isomorphic-ws@4.0.1(ws@7.5.14):
     resolution: {integrity: sha512-BhBvN2MBpWTaSHdWRb/bwdZJ1WaehQ2L1KngkCkfLUGF0mAWAT1sQUQacEmQ0jXkFw/czDXPNQSL5u2/Krsz1w==}
     peerDependencies:
-      ws: '*'
+      ws: ^8.23.0
     dependencies:
-      ws: 7.5.13
+      ws: 7.5.14
     dev: true
 
-  /isows@1.0.7(ws@8.21.0):
+  /isows@1.0.7(ws@8.23.1):
     resolution: {integrity: sha512-I1fSfDCZL5P0v33sVqeTDSpcstAg/N+wF5HS033mogOVIp4B+oHC7oOCsA3axAbBSGTJ8QubbNmnIRN/h8U7hg==}
     peerDependencies:
-      ws: '*'
+      ws: ^8.23.0
     dependencies:
-      ws: 8.21.0
+      ws: 8.23.1
 
   /istanbul-lib-coverage@3.2.2:
     resolution: {integrity: sha512-O8dpsF+r0WV/8MNRKfnmrtCWhuKjxrq2w+jpzBL5UZKTi2LeVWnWOmWRxFlesJONmc+wLAGvKQZEOanko0LFTg==}
@@ -7337,7 +7341,7 @@ packages:
     dependencies:
       '@peculiar/webcrypto': 1.5.0
       node-fetch: 3.3.2
-      ws: 8.22.0
+      ws: 8.23.1
     transitivePeerDependencies:
       - bufferutil
       - utf-8-validate
@@ -8428,7 +8432,7 @@ packages:
     resolution: {integrity: sha512-F+qYmH4z2s2FK+CxGj8moYcd1ekSIKH8ywkdqlOz88Dat35iB1DIYL11aILN46YSGMzQW/lbJNS307zBSDN5Ig==}
     requiresBuild: true
     dependencies:
-      ws: 8.22.0
+      ws: 8.23.1
     transitivePeerDependencies:
       - bufferutil
       - utf-8-validate
@@ -8454,7 +8458,7 @@ packages:
   /spawndamnit@3.0.1:
     resolution: {integrity: sha512-MmnduQUuHCoFckZoWnXsTg7JaiLBJrKFj9UI2MbRPGaJeVpsLcVBu6P/IGZovziM/YBsellCmsprgNA+w0CzVg==}
     dependencies:
-      cross-spawn: 7.0.6
+      cross-spawn: 7.1.2
       signal-exit: 4.1.0
     dev: true
 
@@ -8842,10 +8846,10 @@ packages:
       '@scure/bip32': 1.7.0
       '@scure/bip39': 1.6.0
       abitype: 1.2.3(typescript@5.9.3)(zod@4.6.7)
-      isows: 1.0.7(ws@8.21.0)
+      isows: 1.0.7(ws@8.23.1)
       ox: 0.14.45(typescript@5.9.3)(zod@4.6.7)
       typescript: 5.9.3
-      ws: 8.21.0
+      ws: 8.23.1
     transitivePeerDependencies:
       - bufferutil
       - utf-8-validate
@@ -9201,8 +9205,8 @@ packages:
   /wrappy@1.0.2:
     resolution: {integrity: sha512-l4Sp/DRseor9wL6EvV2+TuQn63dMkPjZ/sp9XkghTEbV9KlPS1xUsZ3u7/IQO4wxtcFB4bgpQPRcR3QCvezPcQ==}
 
-  /ws@7.5.13:
-    resolution: {integrity: sha512-rsKI6xDBFVf4r/x8XyChGK04QR/XHroxs/jUcoWvtEZM8TPU/X/uIY9B1CsSzYws9ZJb/6bbBu7dPhFW00CAoA==}
+  /ws@7.5.14:
+    resolution: {integrity: sha512-u9Oi2nQ8SZnTUAf6spLLKF5TyqoG3Nbbrd4ai6Sjo4P24bycDewhQqtNMIg4bFpnpH/TD4qk4IuAVhT0HIIqug==}
     engines: {node: '>=8.3.0'}
     peerDependencies:
       bufferutil: ^4.0.1
@@ -9214,20 +9218,8 @@ packages:
         optional: true
     dev: true
 
-  /ws@8.21.0:
-    resolution: {integrity: sha512-Vsp28b7DRcimFQvrqu2Wek3z1iYxDCWqHYB8Qsnk/S4RfaCQzPGPyBNuVjJV3cd6UiKtUtp6sNM77gWvzcCH+g==}
-    engines: {node: '>=10.0.0'}
-    peerDependencies:
-      bufferutil: ^4.0.1
-      utf-8-validate: '>=5.0.2'
-    peerDependenciesMeta:
-      bufferutil:
-        optional: true
-      utf-8-validate:
-        optional: true
-
-  /ws@8.22.0:
-    resolution: {integrity: sha512-Ydggc987+RO0AnWtZ/7Wq9FtNvcrL1b/RO0ud9mWjUPgDrsAAwQSF51sm2hm1XofbU/4jkpGEsLFsZZxU+1DOg==}
+  /ws@8.23.1:
+    resolution: {integrity: sha512-1rzWDSN0NOi3tpwgHsQExjWRoKUGtjCkJ2gZRaaRtzhYLboMytOI9pj9PU7yCgY37auqdd4OyLofZDbkeuZmPA==}
     engines: {node: '>=10.0.0'}
     peerDependencies:
       bufferutil: ^4.0.1
