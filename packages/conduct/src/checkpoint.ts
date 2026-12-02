@@ -52,17 +52,28 @@ export interface ConductCheckpointLink {
   readonly endorsements: readonly ConductCheckpointSignature[];
 }
 
+/** Where an ended mandate's chain stopped: its last height and the `conductChainDigest` of its checkpoints. */
+export interface ConductEndedMandate {
+  readonly height: bigint;
+  readonly chainDigest: string;
+}
+
 /**
  * One roster's era: its quorum policy and the mandates it serves, each mandate commitment mapped to its operator's
  * Ed25519 public key. A mandate is served by exactly one epoch and never outlives it: a rotation ends every mandate of
- * the outgoing epoch.
+ * the outgoing epoch, and pins in `ended` where each one stopped (null for one that never started). The current epoch
+ * has ended nothing.
  */
 export interface ConductTrustEpoch {
   readonly trust: ConductCheckpointTrust;
   readonly mandates: Readonly<Record<string, string>>;
+  readonly ended: Readonly<Record<string, ConductEndedMandate | null>>;
 }
 
-/** Trust epochs in rotation order, the last one current. No quorum policy, and no mandate, appears in two epochs. */
+/**
+ * Trust epochs in rotation order, the last one current. No quorum policy, and no mandate, appears in two epochs, and
+ * every epoch before the current one pins the tip of each mandate it served.
+ */
 export type ConductTrustSchedule = readonly ConductTrustEpoch[];
 
 export const CONDUCT_CHAIN_GENESIS_ROOT = "00".repeat(32);
@@ -78,6 +89,7 @@ const KEYS_DOMAIN = "orynq:conduct:verifier-keys:v1";
 const TRUST_DOMAIN = "orynq:conduct:trust:v1";
 const BODY_DOMAIN = "orynq:conduct:checkpoint-body:v1";
 const ROOT_DOMAIN = "orynq:conduct:checkpoint-root:v1";
+const CHAIN_DOMAIN = "orynq:conduct:chain:v1";
 const U64_MAX = (1n << 64n) - 1n;
 // The longest endorsement list verification reads, as entries per roster key.
 const MAX_ENTRIES_PER_KEY = 2;
@@ -138,27 +150,51 @@ export function snapshotConductTrust(source: ConductCheckpointTrust): ConductChe
   return Object.freeze({ publicKeys: publicKeys as readonly string[], threshold });
 }
 
-function snapshotMandates(source: unknown): Readonly<Record<string, string>> {
-  if (typeof source !== "object" || source === null || Array.isArray(source)) throw new TypeError("Invalid epoch mandates");
+// A frozen copy of a record keyed by mandate commitment, each value read once and checked by `value`.
+function snapshotByMandate<T>(source: unknown, refusal: string, value: (entry: unknown) => T): Readonly<Record<string, T>> {
+  if (typeof source !== "object" || source === null || Array.isArray(source)) throw new TypeError(refusal);
   const copy: Readonly<Record<string, unknown>> = { ...source };
-  if (Reflect.ownKeys(copy).some(key => typeof key !== "string")) throw new TypeError("Invalid epoch mandates");
-  for (const [mandate, operator] of Object.entries(copy)) {
+  if (Reflect.ownKeys(copy).some(key => typeof key !== "string")) throw new TypeError(refusal);
+  return Object.freeze(Object.fromEntries(Object.entries(copy).map(([mandate, entry]) => {
     hex(mandate, 32);
-    requirePrimeOrderPoint(hex(operator, 32));
-  }
-  return Object.freeze(copy) as Readonly<Record<string, string>>;
+    return [mandate, value(entry)];
+  })));
+}
+
+// Operator keys are checked for form only here; the one key a call uses is checked as a curve point where it is used.
+const operatorKey = (entry: unknown): string => {
+  hex(entry, 32);
+  return entry as string;
+};
+
+function endedTip(entry: unknown): ConductEndedMandate | null {
+  if (entry === null) return null;
+  const tip = snapshotRecord(entry, ["height", "chainDigest"], "Invalid ended mandate");
+  hex(tip.chainDigest, 32);
+  return Object.freeze({ height: u64(tip.height, "ended height"), chainDigest: tip.chainDigest as string });
 }
 
 /**
- * A frozen plain copy of a trust schedule: at least one epoch, each with a valid policy and its mandates' operator keys,
- * no policy and no mandate in two epochs.
+ * A frozen plain copy of a trust schedule: at least one epoch, each with a valid policy and its mandates' operator keys
+ * (checked for form; a call checks the one key it uses as a curve point), no policy and no mandate in two epochs; every
+ * epoch before the last pins a tip for exactly the mandates it serves, and the last pins none.
  */
 export function snapshotConductTrustSchedule(source: ConductTrustSchedule): ConductTrustSchedule {
   const epochs = snapshotList(source, "Invalid trust schedule").map(entry => {
-    const epoch = snapshotRecord(entry, ["trust", "mandates"], "Invalid trust epoch");
-    return Object.freeze({ trust: snapshotConductTrust(epoch.trust as ConductCheckpointTrust), mandates: snapshotMandates(epoch.mandates) });
+    const epoch = snapshotRecord(entry, ["trust", "mandates", "ended"], "Invalid trust epoch");
+    return Object.freeze({
+      trust: snapshotConductTrust(epoch.trust as ConductCheckpointTrust),
+      mandates: snapshotByMandate(epoch.mandates, "Invalid epoch mandates", operatorKey),
+      ended: snapshotByMandate(epoch.ended, "Invalid ended mandates", endedTip),
+    });
   });
   if (epochs.length === 0) throw new TypeError("A trust schedule has at least one epoch");
+  for (const [index, epoch] of epochs.entries()) {
+    const served = Object.keys(epoch.mandates);
+    const ended = Object.keys(epoch.ended);
+    const complete = index < epochs.length - 1 ? ended.length === served.length && served.every(mandate => Object.hasOwn(epoch.ended, mandate)) : ended.length === 0;
+    if (!complete) throw new TypeError("An ended trust epoch pins a tip for exactly the mandates it served, and the current one for none");
+  }
   if (new Set(epochs.map(epoch => trustDigestOf(epoch.trust))).size !== epochs.length) throw new TypeError("A quorum policy appears in two trust epochs");
   const mandates = epochs.flatMap(epoch => Object.keys(epoch.mandates));
   if (new Set(mandates).size !== mandates.length) throw new TypeError("A mandate appears in two trust epochs");
@@ -281,6 +317,20 @@ export function conductCheckpointBodyDigest(checkpoint: ConductCheckpointV1): Ui
   return bodyDigestOf(snapshotConductCheckpoint(checkpoint));
 }
 
+const chainDigestOf = (checkpoints: readonly ConductCheckpointV1[]): string =>
+  createHash("sha256").update(cborEncode([CHAIN_DOMAIN, ...checkpoints.map(bodyDigestOf)])).digest("hex");
+
+/**
+ * The hex SHA-256 of the canonical CBOR array of `orynq:conduct:chain:v1` and the body digest of each checkpoint in
+ * order: what a rotation pins for an ended mandate. A checkpoint's root fixes its predecessors' cursors through their
+ * roots but not their labels, so the pin covers every body.
+ */
+export function conductChainDigest(checkpoints: readonly ConductCheckpointV1[]): string {
+  const chain = snapshotList(checkpoints, "Invalid checkpoint chain").map(checkpoint => snapshotConductCheckpoint(checkpoint as ConductCheckpointV1));
+  if (chain.length === 0) throw new TypeError("Invalid checkpoint chain");
+  return chainDigestOf(chain);
+}
+
 /**
  * The digest of a contract's verifier keys: the SHA-256 of the canonical CBOR array of the domain
  * `orynq:conduct:verifier-keys:v1` and the [circuit name, verifier key bytes] pairs in name order.
@@ -351,8 +401,9 @@ export function verifyConductCheckpoint(
 /**
  * Verifies a mandate's chain from its genesis under the one epoch of `schedule` that serves its mandate: every link
  * follows the one before it and carries a quorum under that epoch's policy. A chain whose mandate no epoch serves is
- * refused. The epoch need not be current: an ended mandate's history verifies under its own epoch, and nothing extends
- * it, since endorsers sign only for mandates of the current epoch.
+ * refused. For a mandate of an ended epoch the chain must also end exactly at the tip the rotation pinned, by height and
+ * `conductChainDigest`, so its own roster, retired, can neither extend, fork nor replace it; a mandate pinned as never
+ * started has no chain.
  */
 export function verifyConductCheckpointChain(links: readonly ConductCheckpointLink[], schedule: ConductTrustSchedule): boolean {
   try {
@@ -361,14 +412,17 @@ export function verifyConductCheckpointChain(links: readonly ConductCheckpointLi
     const chain = snapshotList(links, "Invalid checkpoint chain").map(source => linkOf(source, bound));
     const genesis = chain[0];
     if (genesis === undefined || !followsOf(genesis.checkpoint, null)) return false;
-    const epoch = epochs.find(candidate => Object.hasOwn(candidate.mandates, genesis.checkpoint.mandateCommitment));
+    const mandate = genesis.checkpoint.mandateCommitment;
+    const epoch = epochs.find(candidate => Object.hasOwn(candidate.mandates, mandate));
     if (epoch === undefined) return false;
     let previous: ConductCheckpointV1 | null = null;
     for (const link of chain) {
       if (!followsOf(link.checkpoint, previous) || !hasQuorum(link, epoch.trust)) return false;
       previous = link.checkpoint;
     }
-    return true;
+    if (epoch === epochs.at(-1)) return true;
+    const tip = epoch.ended[mandate];
+    return tip !== null && tip !== undefined && previous!.height === tip.height && chainDigestOf(chain.map(link => link.checkpoint)) === tip.chainDigest;
   } catch (error) {
     if (error instanceof Error) return false;
     throw error;

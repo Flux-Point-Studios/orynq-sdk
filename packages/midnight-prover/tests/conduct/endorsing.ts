@@ -20,7 +20,7 @@ export const OPERATOR = keyOf(21);
 export const PINNED_KEYS = conductVerifierKeysDigest(REPLAY_FIXTURE_KEYS);
 /** A one-epoch schedule under `trust` serving `mandate`, operated by `operator`. */
 export const scheduleOf = (mandate: MandateV1, trust: ConductCheckpointTrust = TRUST, operator: string = OPERATOR.publicKey): ConductTrustSchedule =>
-  [{ trust, mandates: { [mandateCommitmentHex(mandate)]: operator } }];
+  [{ trust, mandates: { [mandateCommitmentHex(mandate)]: operator }, ended: {} }];
 
 /** A signer for `key` whose claim record is `claimed`, counting the claims it makes and the digests it signs. */
 export function signerOf(key: FixtureKey) {
