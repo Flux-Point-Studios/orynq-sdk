@@ -1,11 +1,14 @@
 import { createPrivateKey, createPublicKey, sign } from "node:crypto";
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
 import { getGenesisHash } from "@fluxpointstudios/orynq-sdk-process-trace";
 import { ed25519 } from "@noble/curves/ed25519.js";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   CONDUCT_CHAIN_GENESIS_ROOT, CONDUCT_GENESIS_CURSOR, conductCheckpointDigest, conductCheckpointRoot, conductVerifierKeysDigest, endorseConductCheckpoint,
   verifyConductCheckpoint, verifyConductCheckpointChain, type ConductCheckpointV1, type ConductCheckpointTrust, type ConductCheckpointSignature,
-  type ConductEndorser, type ConductReplayCursor, type ConductReplayLedgerView,
+  type ConductEndorser, type ConductEndorsementEvidence, type ConductReplayCursor, type ConductReplayLedgerView, type MandateV1,
+  bytesToHex, decodeMandate, hexToBytes, mandateAtomsCommitment, mandateCommitmentHex,
 } from "../src/index.js";
 
 const fromSeed = (seed: number) => {
@@ -202,12 +205,20 @@ describe("conduct checkpoint endorser", () => {
   // The replay's verifier keys as the endorser pins them; the bytes stand in for keys, which the digest does not parse.
   const KEYS = { st_ea: Uint8Array.of(1), st_pa: Uint8Array.of(2), st_pd4: Uint8Array.of(3) };
   const pinned = conductVerifierKeysDigest(KEYS);
-  const first: ConductCheckpointV1 = { ...checkpoint, verifierKeysDigest: pinned };
-  const next: ConductCheckpointV1 = { ...second, verifierKeysDigest: pinned };
+  const vectors = JSON.parse(readFileSync(resolve(import.meta.dirname, "fixtures/mandate-vectors.json"), "utf8")) as { valid: { cborHex: string }[] };
+  const MANDATE = decodeMandate(hexToBytes(vectors.valid[0]!.cborHex));
+  const atomsOf = (m: MandateV1) => bytesToHex(mandateAtomsCommitment(m));
+  const first: ConductCheckpointV1 = { ...checkpoint, mandateCommitment: mandateCommitmentHex(MANDATE), verifierKeysDigest: pinned };
+  const next: ConductCheckpointV1 = { ...second, mandateCommitment: first.mandateCommitment, predecessorRoot: conductCheckpointRoot(first), verifierKeysDigest: pinned };
   // The ledger as an endorser reads it once `c` replayed: its sealed start and its working fields at `c`'s end.
   const ledgerOf = (c: ConductCheckpointV1, change: Partial<ConductReplayLedgerView> = {}): ConductReplayLedgerView => ({
-    contractAddress: c.contractAddress, height: c.height, predecessorRoot: c.predecessorRoot, start: c.start, current: c.end, complete: true,
-    verifierKeys: KEYS, maintenanceCommittee: [], ...change,
+    contractAddress: c.contractAddress, mandateAtoms: atomsOf(MANDATE), height: c.height, predecessorRoot: c.predecessorRoot, start: c.start,
+    current: c.end, complete: true, verifierKeys: KEYS, maintenanceCommittee: [], ...change,
+  });
+  const linkOf = (c: ConductCheckpointV1) => ({ checkpoint: c, endorsements: quorum(c) });
+  // What the endorser holds for `c`: the named mandate, its ledger read, and its predecessor with that one's quorum.
+  const evidenceOf = (c: ConductCheckpointV1, change: Partial<ConductEndorsementEvidence> = {}): ConductEndorsementEvidence => ({
+    mandate: MANDATE, ledger: ledgerOf(c), predecessor: c.height === 0n ? null : linkOf(first), ...change,
   });
   // An endorser whose claim record is `endorsed`, and which counts its claims.
   const endorser = (index: number, endorsed = new Map<string, string>()) => {
@@ -222,6 +233,11 @@ describe("conduct checkpoint endorser", () => {
     };
     return e satisfies ConductEndorser;
   };
+  const refusedBeforeClaim = async (c: ConductCheckpointV1, evidence: ConductEndorsementEvidence, refusal: RegExp, label: string) => {
+    const e = endorser(0);
+    await expect(endorseConductCheckpoint(e, c, three, evidence), label).rejects.toThrow(refusal);
+    expect(e.claims, label).toBe(0);
+  };
 
   it("digests the verifier keys by circuit name, in name order", () => {
     expect(conductVerifierKeysDigest(KEYS)).toBe("949576239e865f2b2e97fc9d0ed3b149a998683be6767a19850157626b777be9");
@@ -232,28 +248,48 @@ describe("conduct checkpoint endorser", () => {
     expect(() => conductVerifierKeysDigest({ st_pa: "02" as never })).toThrow();
   });
 
-  it("signs a checkpoint that follows its predecessor and matches the ledger, and the signatures form a quorum", async () => {
+  it("signs a checkpoint that follows its endorsed predecessor and matches the mandate and the ledger, and the signatures form a quorum", async () => {
     const [a, b] = [endorser(0), endorser(1)];
-    const opening = await Promise.all([a, b].map(e => endorseConductCheckpoint(e, first, three, null, ledgerOf(first))));
+    const opening = await Promise.all([a, b].map(e => endorseConductCheckpoint(e, first, three, evidenceOf(first))));
     expect(verifyConductCheckpoint(first, three, opening, null)).toBe(true);
-    const following = await Promise.all([a, b].map(e => endorseConductCheckpoint(e, next, three, first, ledgerOf(next))));
+    const following = await Promise.all([a, b].map(e => endorseConductCheckpoint(e, next, three, evidenceOf(next, { predecessor: { checkpoint: first, endorsements: opening } }))));
     expect(verifyConductCheckpointChain([{ checkpoint: first, endorsements: opening }, { checkpoint: next, endorsements: following }], three)).toBe(true);
     expect([...a.endorsed]).toEqual([[`${first.mandateCommitment}:0`, conductCheckpointRoot(first)], [`${first.mandateCommitment}:1`, conductCheckpointRoot(next)]]);
   });
 
-  it("refuses, before claiming, a ledger whose sealed start, height or predecessor root is not the checkpoint's", async () => {
-    const deployedAt: [string, ConductCheckpointV1, ConductCheckpointV1 | null, ConductReplayLedgerView][] = [
-      ["spend restarted at zero (height 1)", next, first, ledgerOf(next, { start: { ...next.start, spent: 0n } })],
-      ["a trace root past an earlier approval (height 0)", first, null, ledgerOf(first, { start: { ...CONDUCT_GENESIS_CURSOR, traceRoot: "47".repeat(32) } })],
-      ["guard sequence 1 (height 0)", first, null, ledgerOf(first, { start: { ...CONDUCT_GENESIS_CURSOR, nextGuardSequence: 1n } })],
-      ["another height", next, first, ledgerOf(next, { height: 2n })],
-      ["another predecessor root", next, first, ledgerOf(next, { predecessorRoot: "98".repeat(32) })],
-    ];
-    for (const [label, c, predecessor, ledger] of deployedAt) {
-      const e = endorser(0);
-      await expect(endorseConductCheckpoint(e, c, three, predecessor, ledger), label).rejects.toThrow(/deployed/);
-      expect(e.claims, label).toBe(0);
+  it("refuses, before claiming, a deployment whose sealed atoms are not the named mandate's, at height 0 and height 1", async () => {
+    const raised: MandateV1 = { ...MANDATE, spendCap: { ...MANDATE.spendCap, amount: 1000n * MANDATE.spendCap.amount } };
+    const rewindowed: MandateV1 = { ...MANDATE, spendCap: { ...MANDATE.spendCap, windowSeconds: 2n * MANDATE.spendCap.windowSeconds } };
+    for (const [label, other] of [["a raised cap", raised], ["another window", rewindowed]] as const) {
+      // The rogue deployment's atoms commit the cap or window it wants under the named mandate's commitment, as the
+      // circuits take them; an atoms commitment over the other mandate itself differs too.
+      for (const c of [first, next]) {
+        await refusedBeforeClaim(c, evidenceOf(c, { ledger: ledgerOf(c, { mandateAtoms: atomsOf(other) }) }), /deployed for other mandate atoms/, `${label} at height ${c.height}`);
+      }
+      // A deployment and a mandate that agree with each other, under a checkpoint that names the original mandate.
+      await refusedBeforeClaim(first, evidenceOf(first, { mandate: other, ledger: ledgerOf(first, { mandateAtoms: atomsOf(other) }) }), /not the one the checkpoint names/, `${label} given as the mandate`);
     }
+  });
+
+  it("refuses, before claiming, a checkpoint above the genesis whose predecessor lacks a quorum under the same trust", async () => {
+    const lone = { checkpoint: first, endorsements: quorum(first).slice(0, 1) };
+    const otherTrust = { checkpoint: first, endorsements: [signBy(0, trust, first), signBy(1, trust, first)] };
+    const forkQuorum = { checkpoint: first, endorsements: quorum({ ...first, end: { ...first.end, traceRoot: "46".repeat(32) } }) };
+    for (const [label, predecessor] of [["no predecessor", null], ["one endorsement", lone], ["another trust policy", otherTrust], ["a quorum over another root", forkQuorum]] as const) {
+      await refusedBeforeClaim(next, evidenceOf(next, { predecessor }), /predecessor/, label);
+    }
+    await refusedBeforeClaim(first, evidenceOf(first, { predecessor: linkOf(first) }), /predecessor/, "a predecessor given at height 0");
+  });
+
+  it("refuses, before claiming, a ledger whose sealed start, height or predecessor root is not the checkpoint's", async () => {
+    const deployedAt: [string, ConductCheckpointV1, ConductReplayLedgerView][] = [
+      ["spend restarted at zero (height 1)", next, ledgerOf(next, { start: { ...next.start, spent: 0n } })],
+      ["a trace root past an earlier approval (height 0)", first, ledgerOf(first, { start: { ...CONDUCT_GENESIS_CURSOR, traceRoot: "47".repeat(32) } })],
+      ["guard sequence 1 (height 0)", first, ledgerOf(first, { start: { ...CONDUCT_GENESIS_CURSOR, nextGuardSequence: 1n } })],
+      ["another height", next, ledgerOf(next, { height: 2n })],
+      ["another predecessor root", next, ledgerOf(next, { predecessorRoot: "98".repeat(32) })],
+    ];
+    for (const [label, c, ledger] of deployedAt) await refusedBeforeClaim(c, evidenceOf(c, { ledger }), /deployed/, label);
   });
 
   it("refuses, before claiming, a ledger whose replay did not complete at the checkpoint's end", async () => {
@@ -262,11 +298,7 @@ describe("conduct checkpoint endorser", () => {
       ["another end spend", ledgerOf(first, { current: { ...first.end, spent: 4n } })],
       ["another end root", ledgerOf(first, { current: { ...first.end, traceRoot: "46".repeat(32) } })],
       ["another contract", ledgerOf(first, { contractAddress: "15".repeat(32) })],
-    ] as const) {
-      const e = endorser(0);
-      await expect(endorseConductCheckpoint(e, first, three, null, ledger), label).rejects.toThrow(/ledger/);
-      expect(e.claims, label).toBe(0);
-    }
+    ] as const) await refusedBeforeClaim(first, evidenceOf(first, { ledger }), /ledger/, label);
   });
 
   it("refuses, before claiming, verifier keys other than the pinned ones and a maintenance committee that could replace them", async () => {
@@ -276,44 +308,39 @@ describe("conduct checkpoint endorser", () => {
       ["a checkpoint naming other keys", { ...first, verifierKeysDigest: "77".repeat(32) }, ledgerOf(first), /verifier keys/],
       ["a maintenance committee", first, ledgerOf(first, { maintenanceCommittee: ["ab".repeat(32)] }), /maintenance/],
     ];
-    for (const [label, c, ledger, refusal] of cases) {
-      const e = endorser(0);
-      await expect(endorseConductCheckpoint(e, c, three, null, ledger), label).rejects.toThrow(refusal);
-      expect(e.claims, label).toBe(0);
-    }
+    for (const [label, c, ledger, refusal] of cases) await refusedBeforeClaim(c, evidenceOf(c, { ledger }), refusal, label);
   });
 
   it("never signs two roots at one mandate and height, and re-signs the same root at another deployment", async () => {
     const a = endorser(0);
-    await endorseConductCheckpoint(a, first, three, null, ledgerOf(first));
+    await endorseConductCheckpoint(a, first, three, evidenceOf(first));
     const redeployed = { ...first, contractAddress: "13".repeat(32) };
-    expect(verifyConductCheckpoint(redeployed, three, [await endorseConductCheckpoint(a, redeployed, three, null, ledgerOf(redeployed)), signBy(1, three, redeployed)], null)).toBe(true);
+    expect(verifyConductCheckpoint(redeployed, three, [await endorseConductCheckpoint(a, redeployed, three, evidenceOf(redeployed)), signBy(1, three, redeployed)], null)).toBe(true);
     // The split-checkpoint attack: a second guard log's approval of 5, also from the genesis, at height 0.
     const fork = { ...first, contractAddress: "14".repeat(32), end: { ...first.end, traceRoot: "46".repeat(32), lastTimestamp: 3n, lastGuardClock: 3n } };
-    await expect(endorseConductCheckpoint(a, fork, three, null, ledgerOf(fork))).rejects.toThrow(/already endorsed another checkpoint/);
+    await expect(endorseConductCheckpoint(a, fork, three, evidenceOf(fork))).rejects.toThrow(/already endorsed another checkpoint/);
     expect([...a.endorsed.values()]).toEqual([conductCheckpointRoot(first)]);
   });
 
   it("with a majority threshold, honest endorsers let at most one root per height reach a quorum", async () => {
     const honest = [endorser(0), endorser(1), endorser(2)];
     const fork = { ...first, end: { ...first.end, traceRoot: "46".repeat(32) } };
-    const left = await Promise.all([0, 1].map(i => endorseConductCheckpoint(honest[i]!, first, three, null, ledgerOf(first))));
+    const left = await Promise.all([0, 1].map(i => endorseConductCheckpoint(honest[i]!, first, three, evidenceOf(first))));
     expect(verifyConductCheckpoint(first, three, left, null)).toBe(true);
-    const right = [await endorseConductCheckpoint(honest[2]!, fork, three, null, ledgerOf(fork))];
-    for (const i of [0, 1]) await expect(endorseConductCheckpoint(honest[i]!, fork, three, null, ledgerOf(fork))).rejects.toThrow(/already endorsed another checkpoint/);
+    const right = [await endorseConductCheckpoint(honest[2]!, fork, three, evidenceOf(fork))];
+    for (const i of [0, 1]) await expect(endorseConductCheckpoint(honest[i]!, fork, three, evidenceOf(fork))).rejects.toThrow(/already endorsed another checkpoint/);
     expect(verifyConductCheckpoint(fork, three, [...right, ...left], null)).toBe(false);
   });
 
   it("refuses to sign off the roster, out of chain order, before recording the root, or with a bad signer", async () => {
-    await expect(endorseConductCheckpoint({ ...endorser(0), publicKey: fromSeed(4).publicKey }, first, three, null, ledgerOf(first))).rejects.toThrow(/roster/);
-    await expect(endorseConductCheckpoint(endorser(0), next, three, null, ledgerOf(next))).rejects.toThrow(/predecessor/);
+    await expect(endorseConductCheckpoint({ ...endorser(0), publicKey: fromSeed(4).publicKey }, first, three, evidenceOf(first))).rejects.toThrow(/roster/);
     const reset = { ...next, start: { ...first.end, spent: 0n } };
-    await expect(endorseConductCheckpoint(endorser(0), reset, three, first, ledgerOf(reset))).rejects.toThrow(/predecessor/);
+    await expect(endorseConductCheckpoint(endorser(0), reset, three, evidenceOf(reset))).rejects.toThrow(/predecessor/);
     let signed = 0;
     const unrecorded = { ...endorser(0), claim: async () => { throw new Error("disk full"); }, sign: async () => { signed += 1; return new Uint8Array(64); } };
-    await expect(endorseConductCheckpoint(unrecorded, first, three, null, ledgerOf(first))).rejects.toThrow(/disk full/);
+    await expect(endorseConductCheckpoint(unrecorded, first, three, evidenceOf(first))).rejects.toThrow(/disk full/);
     expect(signed).toBe(0);
-    await expect(endorseConductCheckpoint({ ...endorser(0), sign: async () => new Uint8Array(64) }, first, three, null, ledgerOf(first))).rejects.toThrow(/signature/);
-    await expect(endorseConductCheckpoint({ ...endorser(0), sign: async (digest: Uint8Array) => new Uint8Array(sign(null, digest, keys[1]!.privateKey)) }, first, three, null, ledgerOf(first))).rejects.toThrow(/signature/);
+    await expect(endorseConductCheckpoint({ ...endorser(0), sign: async () => new Uint8Array(64) }, first, three, evidenceOf(first))).rejects.toThrow(/signature/);
+    await expect(endorseConductCheckpoint({ ...endorser(0), sign: async (digest: Uint8Array) => new Uint8Array(sign(null, digest, keys[1]!.privateKey)) }, first, three, evidenceOf(first))).rejects.toThrow(/signature/);
   });
 });

@@ -39,6 +39,8 @@ export {
 } from "./codec.js";
 export {
   MANDATE_COMMITMENT_DOMAIN,
+  MANDATE_ATOMS_DOMAIN,
+  mandateAtomsCommitment,
   mandateCommitment,
   mandateCommitmentHex,
 } from "./commitment.js";
@@ -101,6 +103,7 @@ export type {
   ConductCheckpointSignature,
   ConductCheckpointTrust,
   ConductCheckpointV1,
+  ConductEndorsementEvidence,
   ConductEndorser,
   ConductReplayCursor,
   ConductReplayLedgerView,

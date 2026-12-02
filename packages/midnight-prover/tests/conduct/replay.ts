@@ -70,7 +70,7 @@ export function replayLedgerView(module: UnitModule, state: DeployedReplayState,
   const start = held.start as (Omit<ConductReplayCursor, "traceRoot"> & { readonly traceRoot: Uint8Array }) | undefined;
   if (start === undefined) throw new Error("the replay ledger holds no sealed start");
   return {
-    contractAddress, height: held.height as bigint, predecessorRoot: Buffer.from(held.predecessor as Uint8Array).toString("hex"),
+    contractAddress, mandateAtoms: Buffer.from(held.mandate as Uint8Array).toString("hex"), height: held.height as bigint, predecessorRoot: Buffer.from(held.predecessor as Uint8Array).toString("hex"),
     start: { ...start, traceRoot: Buffer.from(start.traceRoot).toString("hex") }, current: replayCursor(held), complete: held.complete as boolean,
     verifierKeys: Object.fromEntries(state.operations().map(name => [String(name), state.operation(name)!.verifierKey!])),
     maintenanceCommittee: state.maintenanceAuthority.committee.map(key => (typeof key === "string" ? key : key.value)),

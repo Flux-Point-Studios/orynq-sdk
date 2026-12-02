@@ -118,7 +118,7 @@ async function endorsement(unit: string): Promise<string> {
     measurementDigest: "66".repeat(32),
   };
   const endorser = { publicKey, verifierKeysDigest, claim: (_position: string, root: string) => root, sign: (digest: Uint8Array) => new Uint8Array(sign(null, digest, privateKey)) };
-  return endorseConductCheckpoint(endorser, checkpoint, { publicKeys: [publicKey], threshold: 1 }, null, deployment.view()).then(() => "signed", (error: Error) => error.message);
+  return endorseConductCheckpoint(endorser, checkpoint, { publicKeys: [publicKey], threshold: 1 }, { mandate: world.mandate, ledger: deployment.view(), predecessor: null }).then(() => "signed", (error: Error) => error.message);
 }
 
 // The replay mutants whose kill is an endorser's refusal of the honest checkpoint their deployment replays.

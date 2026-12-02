@@ -2,6 +2,8 @@ import { createHash } from "node:crypto";
 import { ed25519 } from "@noble/curves/ed25519.js";
 import { bytesToHex, hexToBytes } from "./bytes.js";
 import { cborEncode } from "./cbor.js";
+import { mandateAtomsCommitment, mandateCommitmentHex } from "./commitment.js";
+import type { MandateV1 } from "./types.js";
 
 /**
  * Where a replay stands between two guard events, as the conduct replay contract's ledger holds it: the trace's rolling
@@ -47,12 +49,13 @@ export interface ConductCheckpointSignature {
 }
 
 /**
- * The replay contract's state at `contractAddress` as an endorser read it from a finalized block: the sealed height,
- * predecessor root and start cursor the constructor wrote, the working fields (`current`) and `complete` flag the replay
+ * The replay contract's state at `contractAddress` as an endorser read it from a finalized block: the sealed mandate
+ * atoms commitment (`mandateAtomsCommitment`, hex), height, predecessor root and start cursor the constructor wrote, the working fields (`current`) and `complete` flag the replay
  * left, the verifier key of every operation, and the maintenance authority's committee keys.
  */
 export interface ConductReplayLedgerView {
   readonly contractAddress: string;
+  readonly mandateAtoms: string;
   readonly height: bigint;
   readonly predecessorRoot: string;
   readonly start: ConductReplayCursor;
@@ -65,6 +68,16 @@ export interface ConductReplayLedgerView {
 export interface ConductCheckpointLink {
   readonly checkpoint: ConductCheckpointV1;
   readonly endorsements: readonly ConductCheckpointSignature[];
+}
+
+/**
+ * What an endorser holds for a checkpoint: the mandate it names, the contract state it read, and its predecessor with
+ * that checkpoint's endorsements (null at height 0).
+ */
+export interface ConductEndorsementEvidence {
+  readonly mandate: MandateV1;
+  readonly ledger: ConductReplayLedgerView;
+  readonly predecessor: ConductCheckpointLink | null;
 }
 
 /** The predecessor root of a mandate's first checkpoint. */
@@ -166,10 +179,13 @@ export function conductVerifierKeysDigest(keys: Readonly<Record<string, Uint8Arr
   return createHash("sha256").update(cborEncode([KEYS_DOMAIN, pairs])).digest("hex");
 }
 
-// Refuses a ledger that is not the deployment of `checkpoint` under `verifierKeysDigest`, replayed to its end and
-// unchangeable: the sealed start state, the working fields, the verifier keys and an empty maintenance committee.
-function requireLedger(checkpoint: ConductCheckpointV1, ledger: ConductReplayLedgerView, verifierKeysDigest: string): void {
+// Refuses a ledger that is not the deployment of `checkpoint` for `mandate` under `verifierKeysDigest`, replayed to its
+// end and unchangeable: the sealed atoms and start state, the working fields, the verifier keys and an empty maintenance
+// committee.
+function requireLedger(checkpoint: ConductCheckpointV1, mandate: MandateV1, ledger: ConductReplayLedgerView, verifierKeysDigest: string): void {
   if (ledger.contractAddress !== checkpoint.contractAddress) throw new Error("The ledger read is of another contract");
+  if (mandateCommitmentHex(mandate) !== checkpoint.mandateCommitment) throw new Error("The mandate given is not the one the checkpoint names");
+  if (ledger.mandateAtoms !== bytesToHex(mandateAtomsCommitment(mandate))) throw new Error("The contract was deployed for other mandate atoms than the named mandate's");
   if (ledger.maintenanceCommittee.length !== 0) throw new Error("The contract has a maintenance committee that could replace its verifier keys");
   if (checkpoint.verifierKeysDigest !== verifierKeysDigest || conductVerifierKeysDigest(ledger.verifierKeys) !== verifierKeysDigest) {
     throw new Error("The contract's verifier keys are not the pinned replay's");
@@ -202,6 +218,20 @@ function signsDigest(digest: Uint8Array, roster: ReadonlySet<string>, entry: unk
   return ed25519.verify(bytes, digest, hex(publicKey, 32), { zip215: false });
 }
 
+// Whether at least `threshold` distinct roster keys sign `digest` among `endorsements`, reading at most
+// MAX_ENTRIES_PER_KEY entries per roster key and skipping keys already counted.
+function quorumSigns(digest: Uint8Array, trust: ConductCheckpointTrust, endorsements: readonly ConductCheckpointSignature[]): boolean {
+  if (!Array.isArray(endorsements) || endorsements.length > MAX_ENTRIES_PER_KEY * trust.publicKeys.length) return false;
+  const roster = new Set(trust.publicKeys);
+  const signers = new Set<string>();
+  for (const entry of endorsements) {
+    if (signers.size >= trust.threshold) break;
+    const counted = typeof entry === "object" && entry !== null && signers.has(entry.publicKey);
+    if (!counted && signsDigest(digest, roster, entry)) signers.add(entry.publicKey);
+  }
+  return signers.size >= trust.threshold;
+}
+
 /**
  * Verifies endorsements for the expected checkpoint and the roster supplied by the caller's trust policy: the checkpoint
  * follows `predecessor` (null for a mandate's first checkpoint), and at least `threshold` distinct roster keys sign its
@@ -215,16 +245,7 @@ export function verifyConductCheckpoint(
   predecessor: ConductCheckpointV1 | null,
 ): boolean {
   try {
-    const digest = conductCheckpointDigest(expected, trust);
-    if (!follows(expected, predecessor) || !Array.isArray(endorsements) || endorsements.length > MAX_ENTRIES_PER_KEY * trust.publicKeys.length) return false;
-    const roster = new Set(trust.publicKeys);
-    const signers = new Set<string>();
-    for (const entry of endorsements) {
-      if (signers.size >= trust.threshold) break;
-      const counted = typeof entry === "object" && entry !== null && signers.has(entry.publicKey);
-      if (!counted && signsDigest(digest, roster, entry)) signers.add(entry.publicKey);
-    }
-    return signers.size >= trust.threshold;
+    return follows(expected, predecessor) && quorumSigns(conductCheckpointDigest(expected, trust), trust, endorsements);
   } catch (error) {
     if (error instanceof Error) return false;
     throw error;
@@ -252,24 +273,29 @@ export interface ConductEndorser {
 }
 
 /**
- * Endorses a checkpoint that follows `predecessor` (null for a mandate's first) and that `ledger`, the contract's state
- * as the caller read it from a finalized block, holds: deployed at the checkpoint's height, predecessor root and start
- * cursor, replayed to its end cursor, under the pinned verifier keys and with no maintenance committee. Only then does
- * it record the root at the checkpoint's mandate and height, and it refuses a second root at a position this key has
- * endorsed: with a threshold above half the roster, two roots at one position reach a quorum only if at least
- * 2 * threshold - roster size endorsers sign both.
+ * Endorses a checkpoint when `evidence` holds it up: its predecessor (null for a mandate's first) carries a quorum under
+ * `trust` and the checkpoint follows it, and `evidence.ledger`, the contract's state as the caller read it from a
+ * finalized block, holds the checkpoint: deployed for the named mandate's atoms at the checkpoint's height, predecessor
+ * root and start cursor, replayed to its end cursor, under the pinned verifier keys and with no maintenance committee.
+ * Only then does it record the root at the checkpoint's mandate and height, and it refuses a second root at a position
+ * this key has endorsed: with a threshold above half the roster, two roots at one position reach a quorum only if at
+ * least 2 * threshold - roster size endorsers sign both. A predecessor's quorum stands for its own continuity only while
+ * fewer than `threshold` endorsers misbehave, since an honest one among its signers checked it.
  */
 export async function endorseConductCheckpoint(
   endorser: ConductEndorser,
   checkpoint: ConductCheckpointV1,
   trust: ConductCheckpointTrust,
-  predecessor: ConductCheckpointV1 | null,
-  ledger: ConductReplayLedgerView,
+  evidence: ConductEndorsementEvidence,
 ): Promise<ConductCheckpointSignature> {
   const digest = conductCheckpointDigest(checkpoint, trust);
   if (!trust.publicKeys.includes(endorser.publicKey)) throw new Error("The endorser's key is not on the checkpoint roster");
-  if (!follows(checkpoint, predecessor)) throw new Error("The checkpoint does not follow its predecessor");
-  requireLedger(checkpoint, ledger, endorser.verifierKeysDigest);
+  const { predecessor, mandate, ledger } = evidence;
+  if (!follows(checkpoint, predecessor?.checkpoint ?? null)) throw new Error("The checkpoint does not follow its predecessor");
+  if (predecessor !== null && !quorumSigns(conductCheckpointDigest(predecessor.checkpoint, trust), trust, predecessor.endorsements)) {
+    throw new Error("The predecessor carries no quorum under the checkpoint's trust policy");
+  }
+  requireLedger(checkpoint, mandate, ledger, endorser.verifierKeysDigest);
   const root = conductCheckpointRoot(checkpoint);
   if (await endorser.claim(`${checkpoint.mandateCommitment}:${checkpoint.height}`, root) !== root) {
     throw new Error(`This key already endorsed another checkpoint at height ${checkpoint.height} of mandate ${checkpoint.mandateCommitment}`);
