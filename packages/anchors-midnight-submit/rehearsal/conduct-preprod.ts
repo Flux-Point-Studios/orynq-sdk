@@ -37,6 +37,9 @@ const LEDGER9_RUNTIME = 2001100;
 const AUTHOR = "conduct-replay-v1";
 const DEPLOY_KIND = 16, STEP_KIND = 17;
 const SPECK_PER_DUST = 10n ** 15n;
+// The runtime's custom code for a contract call whose proof does not verify, as preprod's node gave it for the step's
+// bytes with one proof bit flipped on 2026-12-02 (exact bytes valid at the same block).
+const PROOF_REFUSAL = 115;
 const prover = resolve(import.meta.dirname, "../../midnight-prover");
 const home = homedir();
 const PATHS = {
@@ -150,9 +153,9 @@ async function nodeChecks(source: MidnightSource, final: FinalTransaction, bytes
   altered[at + proof.length - 1]! ^= 1;
   const reread = finalTransaction(altered);
   if (!(reread instanceof L9.Transaction) || reread.intents?.size !== final.intents?.size) throw new Error("the bytes with one proof bit flipped no longer decode as the same transaction");
-  const alteredProof = await validateOnNode(source, altered);
+  const alteredProof = await validateOnNode(source, altered, exact.at);
   if (alteredProof.valid) throw new Error("the node accepts the bytes with an altered proof, so its acceptance says nothing of the proof; nothing was sent");
-  if (alteredProof.refusal !== "invalid" || alteredProof.custom === undefined) throw new Error(`the node refuses the altered proof other than with the runtime's own code: ${JSON.stringify(alteredProof)}; nothing was sent`);
+  if (alteredProof.refusal !== "invalid" || alteredProof.custom !== PROOF_REFUSAL) throw new Error(`the node refuses the altered proof other than as a proof that does not verify (Custom error ${PROOF_REFUSAL}): ${JSON.stringify(alteredProof)}; nothing was sent`);
   return { exact, alteredProof };
 }
 
@@ -171,6 +174,12 @@ async function run(intentFile: string, out: string) {
   if (JSON.stringify(Object.entries(verifierKeys).sort()) !== JSON.stringify(Object.entries(intent.verifierKeys).sort())) throw new Error("the keyed replay build's verifier keys are not the approved ones");
   const { opening, record } = await mandateAndStep(out);
   log("mandate-and-guarded-action", record);
+  // One approved intent covers one mandate's deploy and step: a second output directory, and so a second mandate,
+  // under the same intent is refused.
+  const bound = join(PATHS.state, `intent-${intentSha256}.json`);
+  const binding = JSON.stringify({ out, mandateId: (record.mandate as { mandateId: string }).mandateId });
+  if (!existsSync(bound)) writePrivateFile(bound, binding);
+  else if (readPrivateFile(bound) !== binding) throw new Error(`intent ${intentSha256} already covers another mandate (${bound}); a new rehearsal needs a new approved intent`);
 
   const journalPath = join(PATHS.state, "conduct-journal.sqlite");
   const wallet: OperatorWallet = await openWallet({ network: NETWORK, mnemonicFile: join(home, ".secrets/orynq-midnight-preprod/wallet-a.mnemonic"), endpoints, source, zkDir: PATHS.zk, stateFile: join(PATHS.state, "walletA-projections.state.json"), journals: [journalPath], dustSync: "projections" });
@@ -234,7 +243,7 @@ async function run(intentFile: string, out: string) {
       const landed = await sends.submit(prepared);
       deployed = { txHash: landed.txHash, height: landed.height, blockHash: landed.blockHash };
     } else {
-      refuseStale("deploy.tx", "deploy-intent.json");
+      refuseStale("deploy.tx", "deploy-intent.json", "step.tx", "step-intent.json");
       const state = replayInitialState(replay, { atoms, genesis, targets: [target] }, opening);
       const ttl = ttlNow();
       const { tx, deploy } = replayDeploy(NETWORK, state, ttl);

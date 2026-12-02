@@ -90,6 +90,14 @@ describe("validateOnNode: the node's own transaction-pool check, without submitt
     ]);
   });
 
+  it("validates at a block the caller names, so two checks compare the same state", async () => {
+    const at = "cd".repeat(32);
+    const { source, calls } = answering("0x010007a6");
+    expect(await validateOnNode(source, tx, at)).toEqual({ valid: false, at, refusal: "invalid", kind: 7, custom: 166 });
+    expect(calls).toEqual([{ method: "state_call", params: ["TaggedTransactionQueue_validate_transaction", `0x02${hex(midnightExtrinsic(tx))}${at}`, `0x${at}`] }]);
+    await expect(validateOnNode(source, tx, "0xcd")).rejects.toThrow("the block to validate at is not 32 bytes of lowercase hex");
+  });
+
   it("reports the runtime's refusal: an invalid transaction with its kind and custom code, or an unknown validity", async () => {
     expect(await validateOnNode(answering("0x010007a6").source, tx)).toEqual({ valid: false, at: best.slice(2), refusal: "invalid", kind: 7, custom: 166 });
     expect(await validateOnNode(answering("0x010004").source, tx)).toEqual({ valid: false, at: best.slice(2), refusal: "invalid", kind: 4 });

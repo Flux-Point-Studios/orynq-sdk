@@ -34,8 +34,10 @@ export async function credentialRelay(endpoints: SourceEndpoints): Promise<Walle
     const chunks: Buffer[] = [];
     req.on("data", (c: Buffer) => chunks.push(c));
     req.on("end", () => {
+      // A redirect would carry the credential headers to wherever it points: none is followed.
       fetch(endpoints.indexer, {
         method: req.method ?? "POST",
+        redirect: "error",
         headers: { ...forwardable(req.headers), ...endpoints.headers },
         ...(req.method === "GET" || req.method === "HEAD" ? {} : { body: Buffer.concat(chunks) }),
       })

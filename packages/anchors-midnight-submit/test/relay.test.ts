@@ -78,6 +78,21 @@ describe("credentialRelay", () => {
     expect(up.seen.posts[0]!.body).toBe('{"query":"{ block { height } }"}');
   });
 
+  it("follows no redirect, so the credential never reaches another origin", async () => {
+    const elsewhere = await upstream();
+    closers.push(elsewhere.close);
+    const redirecting = createServer((_, res) => res.writeHead(307, { location: `http://${elsewhere.base}/stolen` }).end());
+    await new Promise<void>((resolve) => redirecting.listen(0, "127.0.0.1", resolve));
+    closers.push(() => new Promise<void>((resolve) => { redirecting.closeAllConnections(); redirecting.close(() => resolve()); }));
+    const base = `127.0.0.1:${(redirecting.address() as AddressInfo).port}`;
+    const relay = await credentialRelay({ operator: "test", indexer: `http://${base}/api/v0`, indexerWs: `ws://${base}/api/v0/ws`, node: `http://${base}/rpc`, headers: { project_id: SECRET } });
+    closers.push(() => relay.close());
+    const res = await fetch(relay.indexerHttpUrl, { method: "POST", headers: { "content-type": "application/json" }, body: "{}" });
+    expect(res.status).toBe(502);
+    expect(await res.text()).not.toContain(SECRET);
+    expect(elsewhere.seen.posts).toHaveLength(0);
+  });
+
   it("tunnels a WebSocket upgrade with the credential header added, bytes both ways", async () => {
     const { up, relay } = await relayed();
     const target = new URL(relay.indexerWsUrl);

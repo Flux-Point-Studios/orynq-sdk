@@ -419,6 +419,16 @@ export async function openWallet(options: WalletOptions): Promise<OperatorWallet
   };
   await assertSameChain(source, network);
   const transport = await credentialRelay(endpoints);
+  // A fresh projections wallet starts at the variant the newest block names. Should the indexer not
+  // name ledger 9 there, the SDK would start the ledger 8 variant and silently replay the chain's
+  // whole ledger 8 DUST history, so the open fails instead.
+  if (options.dustSync === "projections" && !saved) {
+    const version = await headChainVersionProbe(transport.indexerHttpUrl)().catch(() => null);
+    if (version === null || version < MIDNIGHT_FORKS.v9) {
+      await transport.close();
+      throw new Error(`a fresh projections DUST wallet needs a chain past ledger 9, and the ${network} indexer ${version === null ? "named no protocol version" : `names ${version}`} for its newest block; the wallet was not opened`);
+    }
+  }
   const submitTo = (tx: FinalTransaction) => broadcast(source, tx.serialize());
   const configuration = {
     networkId: network,

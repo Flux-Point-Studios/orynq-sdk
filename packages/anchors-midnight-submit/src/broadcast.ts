@@ -54,11 +54,13 @@ function readValidity(answer: unknown, at: string): NodeValidity {
 }
 
 // The node's transaction-pool verdict on the exact final bytes, as the runtime's
-// TaggedTransactionQueue_validate_transaction gives it for an external transaction at the node's
-// best block: the check a node runs, proofs included, before it admits bytes. Nothing is sent.
-export async function validateOnNode(source: MidnightSource, bytes: Uint8Array): Promise<NodeValidity> {
-  const best = await source.node.call<unknown>("chain_getBlockHash", []);
+// TaggedTransactionQueue_validate_transaction gives it for an external transaction at block `at`
+// (64 hex characters), or at the node's best block: the check a node runs, proofs included, before
+// it admits bytes. Nothing is sent.
+export async function validateOnNode(source: MidnightSource, bytes: Uint8Array, at?: string): Promise<NodeValidity> {
+  if (at !== undefined && !/^[0-9a-f]{64}$/.test(at)) throw new Error("the block to validate at is not 32 bytes of lowercase hex");
+  const best = at === undefined ? await source.node.call<unknown>("chain_getBlockHash", []) : `0x${at}`;
   if (typeof best !== "string" || !/^0x[0-9a-f]{64}$/.test(best)) throw new Error("the node named no best block");
-  const at = best.slice(2);
-  return readValidity(await source.node.call<unknown>("state_call", ["TaggedTransactionQueue_validate_transaction", `0x02${Buffer.from(midnightExtrinsic(bytes)).toString("hex")}${at}`, best]), at);
+  const block = best.slice(2);
+  return readValidity(await source.node.call<unknown>("state_call", ["TaggedTransactionQueue_validate_transaction", `0x02${Buffer.from(midnightExtrinsic(bytes)).toString("hex")}${block}`, best]), block);
 }

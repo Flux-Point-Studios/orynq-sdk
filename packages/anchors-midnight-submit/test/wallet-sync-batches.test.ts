@@ -82,6 +82,23 @@ describe("the wallet's DUST sync by projections", () => {
     expect(synced.dust.protocolVersion).toBe(2001100n);
   });
 
+  it("refuses to open a fresh projections wallet when the indexer names no ledger 9 version for its newest block", async () => {
+    const answers = [{ status: 503, body: "unavailable" }, { status: 200, body: JSON.stringify({ data: { block: { protocolVersion: 22000 } } }) }];
+    for (const answer of answers) {
+      const failing = createServer((_, res) => res.writeHead(answer.status, { "content-type": "application/json" }).end(answer.body));
+      await new Promise<void>((resolve) => failing.listen(0, "127.0.0.1", resolve));
+      try {
+        const mnemonicFile = join(dir, `projections-${answer.status}.mnemonic`);
+        createWalletMnemonicFile(mnemonicFile);
+        const url = `http://127.0.0.1:${(failing.address() as AddressInfo).port}/graphql`;
+        await expect(openWallet({ network: "preprod", mnemonicFile, endpoints: { ...OFFLINE, indexer: url }, source: liveSource(), zkDir: "/nonexistent", dustSync: "projections" }))
+          .rejects.toThrow("a fresh projections DUST wallet needs a chain past ledger 9, and the preprod indexer");
+      } finally {
+        await new Promise<void>((resolve) => { failing.closeAllConnections(); failing.close(() => resolve()); });
+      }
+    }
+  });
+
   const dustConfiguration = (facade: { dust: object }) =>
     (facade.dust.constructor as unknown as { configuration: { chainVersionProbe: () => Promise<bigint> } }).configuration;
 
