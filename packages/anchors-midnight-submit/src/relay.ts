@@ -42,10 +42,15 @@ export async function credentialRelay(endpoints: SourceEndpoints): Promise<Walle
         ...(req.method === "GET" || req.method === "HEAD" ? {} : { body: Buffer.concat(chunks) }),
       })
         .then(async (upstream) => {
-          res.writeHead(upstream.status, { "content-type": upstream.headers.get("content-type") ?? "application/json" });
-          res.end(Buffer.from(await upstream.arrayBuffer()));
+          // The whole answer is read before any of it is relayed, so an upstream that fails partway
+          // through still gets a 502 rather than a second set of headers.
+          const body = Buffer.from(await upstream.arrayBuffer());
+          res.writeHead(upstream.status, { "content-type": upstream.headers.get("content-type") ?? "application/json" }).end(body);
         })
-        .catch((error: Error) => res.writeHead(502).end(`${endpoints.operator} indexer unreachable: ${error.name}`));
+        .catch((error: Error) => {
+          if (res.headersSent) res.destroy();
+          else res.writeHead(502).end(`${endpoints.operator} indexer unreachable: ${error.name}`);
+        });
     });
   });
 

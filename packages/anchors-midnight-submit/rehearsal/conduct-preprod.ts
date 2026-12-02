@@ -9,7 +9,7 @@
 //   node --import tsx rehearsal/conduct-preprod.ts run --intent FILE --out DIR
 //   node --import tsx rehearsal/conduct-preprod.ts recover --out DIR --policy FILE
 import { createHash, randomBytes } from "node:crypto";
-import { existsSync, mkdirSync, readFileSync } from "node:fs";
+import { closeSync, constants, existsSync, linkSync, mkdirSync, openSync, readFileSync, realpathSync, unlinkSync, writeSync } from "node:fs";
 import { homedir } from "node:os";
 import { join, resolve } from "node:path";
 import * as L9 from "@midnightntwrk/ledger-v9";
@@ -84,7 +84,9 @@ function readIntent(file: string): { intent: Intent; sha256: string } {
   if (JSON.stringify(intent.transactions) !== JSON.stringify(["conduct-replay-v1 deploy", "conduct-replay-v1 st_pa"])) throw new Error("the intent names other transactions");
   if (!(Date.parse(intent.expiresAt) > Date.now())) throw new Error("the intent has expired");
   parseDust(intent.maxFeeDustPerTransaction);
-  return { intent, sha256: sha256(Buffer.from(text)) };
+  // The approved intent's identity is its content, whatever its whitespace or key order.
+  const canonical = JSON.stringify(Object.fromEntries(Object.entries(intent).sort(([a], [b]) => (a < b ? -1 : 1)).map(([k, v]) => [k, k === "verifierKeys" ? Object.fromEntries(Object.entries(v as Record<string, string>).sort()) : v])));
+  return { intent, sha256: sha256(Buffer.from(canonical)) };
 }
 
 async function assertPreprod(source: MidnightSource) {
@@ -159,11 +161,52 @@ async function nodeChecks(source: MidnightSource, final: FinalTransaction, bytes
   return { exact, alteredProof };
 }
 
-async function run(intentFile: string, out: string) {
+// One run at a time: an exclusive lock file in the state directory, naming the process that holds it, released at exit.
+// A lock whose process is gone is taken over.
+function runLock(): () => void {
+  const file = join(PATHS.state, "run.lock");
+  for (let attempt = 0; attempt < 2; attempt++) {
+    try {
+      const fd = openSync(file, constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL, 0o600);
+      writeSync(fd, String(process.pid));
+      closeSync(fd);
+      return () => unlinkSync(file);
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
+      const holder = Number(readFileSync(file, "utf8"));
+      let alive = true;
+      try { process.kill(holder, 0); } catch { alive = false; }
+      if (alive && Number.isSafeInteger(holder) && holder > 0) throw new Error(`another rehearsal run (pid ${holder}) holds ${file}`);
+      unlinkSync(file);
+    }
+  }
+  throw new Error(`${file} could not be taken`);
+}
+
+// Records, once, that intent `sha` covers `binding`: written whole to a file of its own, then linked into place, so a
+// crash never leaves a partial record.
+function bindIntent(file: string, binding: string): void {
+  if (existsSync(file)) {
+    if (readPrivateFile(file) !== binding) throw new Error(`the approved intent already covers another mandate (${file}); a new rehearsal needs a new approved intent`);
+    return;
+  }
+  const next = `${file}.${process.pid}.next`;
+  writePrivateFile(next, binding);
+  try { linkSync(next, file); } finally { unlinkSync(next); }
+  if (readPrivateFile(file) !== binding) throw new Error(`the approved intent already covers another mandate (${file}); a new rehearsal needs a new approved intent`);
+}
+
+async function run(intentFile: string, given: string) {
   const { intent, sha256: intentSha256 } = readIntent(intentFile);
   const cap = parseDust(intent.maxFeeDustPerTransaction);
-  mkdirSync(out, { recursive: true, mode: 0o700 });
+  mkdirSync(given, { recursive: true, mode: 0o700 });
+  const out = realpathSync(given);
   mkdirSync(PATHS.state, { recursive: true, mode: 0o700 });
+  const unlock = runLock();
+  try { await runLocked(intent, intentSha256, cap, out); } finally { unlock(); }
+}
+
+async function runLocked(intent: Intent, intentSha256: string, cap: bigint, out: string) {
   const endpoints = networkEndpoints(NETWORK, { oneamSessionFile: PATHS.session });
   const source = midnightSource(endpoints);
   log("chain", { ...(await assertPreprod(source)), runtime: await assertKnownRuntime(source, NETWORK, [LEDGER9_RUNTIME]), intentSha256 });
@@ -176,10 +219,7 @@ async function run(intentFile: string, out: string) {
   log("mandate-and-guarded-action", record);
   // One approved intent covers one mandate's deploy and step: a second output directory, and so a second mandate,
   // under the same intent is refused.
-  const bound = join(PATHS.state, `intent-${intentSha256}.json`);
-  const binding = JSON.stringify({ out, mandateId: (record.mandate as { mandateId: string }).mandateId });
-  if (!existsSync(bound)) writePrivateFile(bound, binding);
-  else if (readPrivateFile(bound) !== binding) throw new Error(`intent ${intentSha256} already covers another mandate (${bound}); a new rehearsal needs a new approved intent`);
+  bindIntent(join(PATHS.state, `intent-${intentSha256}.json`), JSON.stringify({ out, mandateId: (record.mandate as { mandateId: string }).mandateId }));
 
   const journalPath = join(PATHS.state, "conduct-journal.sqlite");
   const wallet: OperatorWallet = await openWallet({ network: NETWORK, mnemonicFile: join(home, ".secrets/orynq-midnight-preprod/wallet-a.mnemonic"), endpoints, source, zkDir: PATHS.zk, stateFile: join(PATHS.state, "walletA-projections.state.json"), journals: [journalPath], dustSync: "projections" });
