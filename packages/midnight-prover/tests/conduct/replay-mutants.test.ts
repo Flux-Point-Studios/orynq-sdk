@@ -1,8 +1,14 @@
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
-import { CONDUCT_GENESIS_CURSOR, type ConductReplayCursor } from "@fluxpointstudios/orynq-sdk-conduct";
+import { createPrivateKey, createPublicKey, sign } from "node:crypto";
+import {
+  CONDUCT_CHAIN_GENESIS_ROOT, CONDUCT_GENESIS_CURSOR, conductVerifierKeysDigest, endorseConductCheckpoint, mandateCommitmentHex,
+  type ConductReplayCursor,
+} from "@fluxpointstudios/orynq-sdk-conduct";
 import { describe, expect, it } from "vitest";
-import { deployReplay, genesisCheckpoint, REPLAY_MUTANTS, replayCursor, tracedPayments, type RecordedPayment, type ReplayDeployment } from "./replay.js";
+import {
+  deployReplay, genesisCheckpoint, REPLAY_FIXTURE_KEYS, REPLAY_MUTANTS, replayCursor, tracedPayments, type RecordedPayment, type ReplayDeployment,
+} from "./replay.js";
 import { runCase, STEP_FIXTURE, stepOpeningOf, worldOf, type StepOpening } from "./steps.js";
 
 const cumulative = STEP_FIXTURE.cases.find(c => c.name === "cumulative")!;
@@ -97,6 +103,27 @@ const CASES: Readonly<Record<string, Judged>> = {
   },
 };
 
+// The refusal an endorser gives the honest genesis checkpoint of `unit`'s deployment, as it reads that deployment's
+// ledger; "signed" where it signs.
+async function endorsement(unit: string): Promise<string> {
+  const [o] = (await runCase(cumulative, 0)).map(e => stepOpeningOf(e, world)) as [StepOpening];
+  const deployment = await deployReplay(genesisCheckpoint(o.statement.atoms as Uint8Array, [o.statement.rollAfter as Uint8Array]), o, unit);
+  deployment.js(o);
+  const privateKey = createPrivateKey({ format: "der", type: "pkcs8", key: Buffer.concat([Buffer.from("302e020100300506032b657004220420", "hex"), Buffer.alloc(32, 1)]) });
+  const publicKey = createPublicKey(privateKey).export({ format: "der", type: "spki" }).subarray(-32).toString("hex");
+  const verifierKeysDigest = conductVerifierKeysDigest(REPLAY_FIXTURE_KEYS);
+  const checkpoint = {
+    network: "undeployed", contractAddress: deployment.address, provider: "local", guardRunId: "replay-mutants", mandateCommitment: mandateCommitmentHex(world.mandate),
+    height: 0n, predecessorRoot: CONDUCT_CHAIN_GENESIS_ROOT, start: CONDUCT_GENESIS_CURSOR, end: replayCursor(deployment.ledger()), verifierKeysDigest,
+    measurementDigest: "66".repeat(32),
+  };
+  const endorser = { publicKey, verifierKeysDigest, claim: (_position: string, root: string) => root, sign: (digest: Uint8Array) => new Uint8Array(sign(null, digest, privateKey)) };
+  return endorseConductCheckpoint(endorser, checkpoint, { publicKeys: [publicKey], threshold: 1 }, null, deployment.view()).then(() => "signed", (error: Error) => error.message);
+}
+
+// The replay mutants whose kill is an endorser's refusal of the honest checkpoint their deployment replays.
+const ENDORSER_KILLS = ["replay_sealed_start_dropped"];
+
 // The JS judgment of the last step: "accepted", or the message of the contract's refusal. Any other error, such as a
 // unit that is not compiled, propagates.
 async function judgment(unit: string, c: Judged): Promise<string> {
@@ -128,13 +155,18 @@ describe("the replay discrimination mutants are killed, with the compiled unit a
   it("names a kill for exactly the replay mutants in mutants.json", () => {
     const mutants: { id: string; file: string; unit?: string }[] = JSON.parse(readFileSync(resolve(import.meta.dirname, "../../circuits/conduct/mutants.json"), "utf8"));
     expect(mutants.filter(m => m.unit === "replay").map(m => m.id).sort()).toEqual([...REPLAY_MUTANTS].sort());
-    expect(Object.values(CASES).flatMap(c => c.kills).sort()).toEqual([...REPLAY_MUTANTS].sort());
+    expect([...Object.values(CASES).flatMap(c => c.kills), ...ENDORSER_KILLS].sort()).toEqual([...REPLAY_MUTANTS].sort());
   });
 
   it.each(Object.entries(CASES).flatMap(([label, c]) => c.kills.map(id => [id, label, c] as const)))("%s: %s", async (id, _label, c) => {
     expect(asExpected(c, await judgment("replay", c)), "control").toBe(true);
     const mutant = await judgment(`mutants/${id}`, c);
     expect(c.expected === "accepted" ? mutant !== "accepted" : mutant === "accepted", `mutant ${id} survived: ${mutant}`).toBe(true);
+  });
+
+  it.each(ENDORSER_KILLS)("%s: an endorser signs the honest checkpoint the unit replays, and refuses the mutant's", async id => {
+    expect(await endorsement("replay"), "control").toBe("signed");
+    expect(await endorsement(`mutants/${id}`), `mutant ${id} survived`).toMatch(/deployed at another height, predecessor or start cursor/);
   });
 
   // The ZKIR leg's own control: the refusals above at ZKIR mean something only if a dropped constraint shows there.

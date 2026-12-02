@@ -866,5 +866,12 @@
     "unit": "replay",
     "find": "  latestRoot = s.traceRoot;\n",
     "replace": ""
+  },
+  {
+    "id": "replay_sealed_start_dropped",
+    "file": "state.compact",
+    "unit": "replay",
+    "find": "  start = s;\n",
+    "replace": ""
   }
 ]

@@ -91,6 +91,7 @@ export {
   CONDUCT_GENESIS_CURSOR,
   conductCheckpointDigest,
   conductCheckpointRoot,
+  conductVerifierKeysDigest,
   endorseConductCheckpoint,
   verifyConductCheckpoint,
   verifyConductCheckpointChain,
@@ -102,4 +103,5 @@ export type {
   ConductCheckpointV1,
   ConductEndorser,
   ConductReplayCursor,
+  ConductReplayLedgerView,
 } from "./checkpoint.js";
