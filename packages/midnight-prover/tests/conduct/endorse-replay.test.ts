@@ -1,13 +1,13 @@
 import { sign } from "node:crypto";
 import {
-  CONDUCT_CHAIN_GENESIS_ROOT, CONDUCT_GENESIS_CURSOR, conductCheckpointDigest, conductCheckpointRoot, mandateCommitmentHex, verifyConductCheckpoint,
-  verifyConductCheckpointChain, type ConductCheckpointLink, type ConductCheckpointV1, type ConductReplayCursor, type MandateV1,
+  authorizeConductCheckpoint, CONDUCT_CHAIN_GENESIS_ROOT, CONDUCT_GENESIS_CURSOR, conductCheckpointDigest, conductCheckpointRoot, mandateCommitmentHex, verifyConductCheckpoint,
+  verifyConductCheckpointChain, type ConductCheckpointLink, type ConductCheckpointV1, type ConductReplayCursor, type ConductTrustSchedule,
+  type MandateV1,
 } from "@fluxpointstudios/orynq-sdk-conduct";
 import * as L8 from "@midnightntwrk/ledger-v8";
 import * as L9 from "@midnightntwrk/ledger-v9";
 import { describe, expect, it } from "vitest";
 import { endorseReplayCheckpoint, replayCursor, replayDeployState, type ReplayLedger } from "../../src/conduct-replay.js";
-import { authorizeConductCheckpoint, conductTrustAt } from "@fluxpointstudios/orynq-sdk-conduct";
 import { endorse, endorsersFor, keyOf, OPERATOR, operatorSignature, PINNED_KEYS, readOf, ROSTER, SCHEDULE, signerOf, TRUST, type ReplayRead } from "./endorsing.js";
 import { loadUnit } from "./harness.js";
 import {
@@ -443,7 +443,7 @@ describe("an endorser signs a replay checkpoint only when the deployment's initi
     d1.js(b);
     const c1 = checkpointOf(d1, 1n, conductCheckpointRoot(pred), pred.end);
     // G2: each endorser's schedule has a threshold that answers 2, then 0.
-    for (const e of ROSTER.map(key => endorsersFor(world.mandate, [{ fromHeight: 0n, trust: twoFaced(TRUST, "threshold", [2, 0]) }], [key])[0]!)) {
+    for (const e of ROSTER.map(key => endorsersFor(world.mandate, [{ trust: twoFaced(TRUST, "threshold", [2, 0]), anchors: {} }], [key])[0]!)) {
       await expect(endorse(build, e, c1, evidence(d1, { checkpoint: pred, endorsements: [] }))).rejects.toThrow(/predecessor carries no quorum/);
       expect(e.claims).toBe(0);
     }
@@ -476,36 +476,74 @@ describe("an endorser signs a replay checkpoint only when the deployment's initi
     expect(await rereads(w => replayDeployState(8, w(build), w(genesisCheckpoint(atomsOf(o0), [rootOf(o0)]))))).toEqual([]);
   });
 
-  it("L1: a roster rotation pinned as a schedule carries the chain across the handoff; the retired roster cannot vouch for a height past its epoch", async () => {
-    const rotated = { publicKeys: [ROSTER[0]!.publicKey, ROSTER[1]!.publicKey, keyOf(4).publicKey], threshold: 2 };
-    const schedule = [{ fromHeight: 0n, trust: TRUST }, { fromHeight: 1n, trust: rotated }];
-    const [o0, o1] = (await runCase(cumulative, 0)).map(e => stepOpeningOf(e, world)) as [StepOpening, StepOpening];
-    const old = endorsersFor(world.mandate, schedule);
-    const current = endorsersFor(world.mandate, schedule, [ROSTER[0]!, ROSTER[1]!, keyOf(4)]);
-    const first = await deployReplay(genesisCheckpoint(atomsOf(o0), [rootOf(o0)]));
-    first.js(o0);
-    const c0 = checkpointOf(first, 0n, CONDUCT_CHAIN_GENESIS_ROOT, CONDUCT_GENESIS_CURSOR);
-    const link0 = { checkpoint: c0, endorsements: await Promise.all([old[0]!, old[2]!].map(e => endorse(build, e, c0, evidence(first)))) };
-    const second = await deployReplay({ atoms: atomsOf(o0), height: 1n, predecessor: conductCheckpointRoot(c0), start: c0.end, targets: [rootOf(o1)] });
-    second.js(o1);
-    const c1 = checkpointOf(second, 1n, conductCheckpointRoot(c0), c0.end);
-    // Height 1 is endorsed under the rotated roster; its predecessor's quorum is under the retired one.
-    const link1 = { checkpoint: c1, endorsements: await Promise.all([current[1]!, current[2]!].map(e => endorse(build, e, c1, evidence(second, link0)))) };
-    expect(verifyConductCheckpointChain([link0, link1], schedule)).toBe(true);
-    // Retired key 3 is off the roster at height 1.
-    await expect(endorse(build, old[2]!, c1, evidence(second, link0))).rejects.toThrow(/not on the checkpoint roster/);
-    // A height-1 predecessor vouched for by the retired roster is no quorum for height 2.
-    const forged = { ...c1, guardRunId: "retired" };
-    const retiredLink = { checkpoint: forged, endorsements: [0, 2].map(i => ({ publicKey: ROSTER[i]!.publicKey, signature: sign(null, conductCheckpointDigest(forged, TRUST), ROSTER[i]!.privateKey).toString("hex") })) };
-    const third = await deployReplay({ atoms: atomsOf(o0), height: 2n, predecessor: conductCheckpointRoot(forged), start: forged.end, targets: [rootOf(o1)] });
-    const c2 = checkpointOf(third, 2n, conductCheckpointRoot(forged), forged.end);
-    for (const e of current) {
-      await expect(endorse(build, e, c2, evidence(third, retiredLink))).rejects.toThrow(/predecessor carries no quorum/);
-      expect(e.claims).toBe(e === current[0] ? 0 : 1);
+  describe("a roster rotation: the endorser signs under the current epoch only, continuing a mandate only from its anchor or a current quorum", () => {
+    const NEW = [4, 5, 6].map(keyOf);
+    const R1 = { publicKeys: NEW.map(k => k.publicKey), threshold: 2 };
+    const rotation = (anchors: ConductTrustSchedule[number]["anchors"]): ConductTrustSchedule => [{ trust: TRUST, anchors: {} }, { trust: R1, anchors }];
+    const anchorAt = (c: ConductCheckpointV1) => ({ [c.mandateCommitment]: { height: c.height, root: conductCheckpointRoot(c) } });
+    const retiredSign = (i: number, c: ConductCheckpointV1) => ({ publicKey: ROSTER[i]!.publicKey, signature: sign(null, conductCheckpointDigest(c, TRUST), ROSTER[i]!.privateKey).toString("hex") });
+    // The genesis of `a` endorsed by the outgoing roster, under the one-epoch schedule before the rotation.
+    async function genesisOf(a: StepOpening) {
+      const d = await deployReplay(genesisCheckpoint(atomsOf(a), [rootOf(a)]));
+      d.js(a);
+      const c = checkpointOf(d, 0n, CONDUCT_CHAIN_GENESIS_ROOT, CONDUCT_GENESIS_CURSOR);
+      return { d, c, link: { checkpoint: c, endorsements: await Promise.all(endorsers().slice(0, 2).map(e => endorse(build, e, c, evidence(d)))) } };
     }
-    expect(() => conductTrustAt([{ fromHeight: 1n, trust: TRUST }], 0n)).toThrow();
-    const misordered = endorsersFor(world.mandate, [{ fromHeight: 0n, trust: TRUST }, { fromHeight: 0n, trust: rotated }]);
-    await expect(endorse(build, misordered[0]!, c0, evidence(first))).rejects.toThrow(/trust schedule/);
+    async function successorOf(predecessor: ConductCheckpointV1, atoms: StepOpening, step: StepOpening) {
+      const d = await deployReplay({ atoms: atomsOf(atoms), height: predecessor.height + 1n, predecessor: conductCheckpointRoot(predecessor), start: predecessor.end, targets: [rootOf(step)] });
+      expect(d.js(step).complete).toBe(true);
+      return { d, c: checkpointOf(d, predecessor.height + 1n, conductCheckpointRoot(predecessor), predecessor.end) };
+    }
+
+    it("E1: retired keys' spend-reset predecessor is refused by the new roster before any claim, whether the rotation anchored the mandate or closed it", async () => {
+      const [a, b] = await overCap();
+      const zero = await genesisOf(a);
+      expect(zero.c.end.spent).toBe(5n);
+      const forged: ConductCheckpointV1 = { ...zero.c, height: 1n, predecessorRoot: conductCheckpointRoot(zero.c), start: zero.c.end, end: { ...zero.c.end, spent: 0n }, contractAddress: "ab".repeat(32) };
+      const forgedLink = { checkpoint: forged, endorsements: [retiredSign(0, forged), retiredSign(1, forged)] };
+      const two = await successorOf(forged, a, b);
+      for (const schedule of [rotation(anchorAt(zero.c)), rotation({})]) {
+        const current = endorsersFor(world.mandate, schedule, NEW);
+        for (const e of current) {
+          await expect(endorse(build, e, two.c, evidence(two.d, forgedLink))).rejects.toThrow(/predecessor carries no quorum under the current trust epoch/);
+          expect(e.claims).toBe(0);
+        }
+        expect(verifyConductCheckpointChain([zero.link, forgedLink], schedule)).toBe(false);
+      }
+    });
+
+    it("E2: a mandate new since the rotation is endorsed and verifies under the new roster alone", async () => {
+      const [o0] = (await runCase(cumulative, 0)).map(e => stepOpeningOf(e, world)) as [StepOpening];
+      const d = await deployReplay(genesisCheckpoint(atomsOf(o0), [rootOf(o0)]));
+      d.js(o0);
+      const c = checkpointOf(d, 0n, CONDUCT_CHAIN_GENESIS_ROOT, CONDUCT_GENESIS_CURSOR);
+      const schedule = rotation({});
+      const current = endorsersFor(world.mandate, schedule, NEW);
+      const link = { checkpoint: c, endorsements: await Promise.all(current.slice(0, 2).map(e => endorse(build, e, c, evidence(d)))) };
+      expect(verifyConductCheckpointChain([link], schedule)).toBe(true);
+    });
+
+    it("continues an anchored mandate under the new roster from exactly the anchored tip; a retired key and a wrong anchor are refused", async () => {
+      const [o0, o1] = (await runCase(cumulative, 0)).map(e => stepOpeningOf(e, world)) as [StepOpening, StepOpening];
+      const zero = await genesisOf(o0);
+      const one = await successorOf(zero.c, o0, o1);
+      const schedule = rotation(anchorAt(zero.c));
+      const current = endorsersFor(world.mandate, schedule, NEW);
+      // The anchored tip is admitted by its root: its retired-roster endorsements are not consulted.
+      const link1 = { checkpoint: one.c, endorsements: await Promise.all(current.slice(0, 2).map(e => endorse(build, e, one.c, evidence(one.d, { checkpoint: zero.c, endorsements: [] })))) };
+      expect(verifyConductCheckpointChain([zero.link, link1], schedule)).toBe(true);
+      // A retired endorser pinning the rotated schedule is off the current roster.
+      const retired = endorsersFor(world.mandate, schedule)[2]!;
+      await expect(endorse(build, retired, one.c, evidence(one.d, zero.link))).rejects.toThrow(/not on the checkpoint roster/);
+      expect(retired.claims).toBe(0);
+      // Another root at the anchored height, or the anchor one height up, admits nothing.
+      const wrongRoot = endorsersFor(world.mandate, rotation({ [zero.c.mandateCommitment]: { height: 0n, root: "ab".repeat(32) } }), NEW);
+      const wrongHeight = endorsersFor(world.mandate, rotation({ [zero.c.mandateCommitment]: { height: 1n, root: conductCheckpointRoot(zero.c) } }), NEW);
+      for (const [e, refusal] of [[wrongRoot[0]!, /not the current epoch's anchor/], [wrongHeight[0]!, /anchors this mandate at or above/]] as const) {
+        await expect(endorse(build, e, one.c, evidence(one.d, zero.link))).rejects.toThrow(refusal);
+        expect(e.claims).toBe(0);
+      }
+    });
   });
 
   it("L2: reads the deploy transaction and the current state each with the ledger its own header names: a Ledger 8 deploy whose state is read after the Ledger 9 upgrade signs, an unknown tag is refused", async () => {

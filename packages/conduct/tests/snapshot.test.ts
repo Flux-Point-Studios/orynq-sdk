@@ -4,9 +4,9 @@ import { resolve } from "node:path";
 import { describe, expect, it } from "vitest";
 import {
   authorizeConductCheckpoint, CONDUCT_CHAIN_GENESIS_ROOT, CONDUCT_GENESIS_CURSOR, conductCheckpointBodyDigest, conductCheckpointDigest,
-  conductCheckpointFollows, conductCheckpointRoot, conductCheckpointSigners, conductCursorsEqual, conductOperatorSigned, conductTrustAt,
+  conductCheckpointFollows, conductCheckpointRoot, conductCheckpointSigners, conductCursorsEqual, conductOperatorSigned, requireConductContinuation,
   conductTrustDigest, conductVerifierKeysDigest, decodeMandate, hexToBytes, mandateAtomsCommitment, mandateCommitment, verifyConductCheckpoint,
-  verifyConductCheckpointChain, type ConductCheckpointTrust, type ConductCheckpointV1, type ConductTrustSchedule, type MandateV1,
+  snapshotBytes, verifyConductCheckpointChain, type ConductCheckpointTrust, type ConductCheckpointV1, type ConductTrustSchedule, type MandateV1,
 } from "../src/index.js";
 
 const keyOf = (seed: number) => {
@@ -15,7 +15,7 @@ const keyOf = (seed: number) => {
 };
 const keys = [1, 2, 3, 4].map(keyOf);
 const trust: ConductCheckpointTrust = { publicKeys: keys.slice(0, 3).map(k => k.publicKey), threshold: 2 };
-const schedule: ConductTrustSchedule = [{ fromHeight: 0n, trust }];
+const schedule: ConductTrustSchedule = [{ trust, anchors: {} }];
 const checkpoint: ConductCheckpointV1 = {
   network: "preprod", contractAddress: "11".repeat(32), provider: "vm-test", guardRunId: "run-1",
   mandateCommitment: "22".repeat(32), height: 0n, predecessorRoot: CONDUCT_CHAIN_GENESIS_ROOT, start: CONDUCT_GENESIS_CURSOR,
@@ -104,7 +104,7 @@ describe("conduct inputs are snapshotted once at every public entry", () => {
       conductCheckpointDigest: w => conductCheckpointDigest(w(second), w(trust)),
       conductCheckpointBodyDigest: w => conductCheckpointBodyDigest(w(second)),
       conductTrustDigest: w => conductTrustDigest(w(trust)),
-      conductTrustAt: w => conductTrustAt(w(schedule), 0n),
+      requireConductContinuation: w => requireConductContinuation(w(second), w({ checkpoint, endorsements: [signBy(0, checkpoint), signBy(1, checkpoint)] }), w(schedule)),
       conductVerifierKeysDigest: w => conductVerifierKeysDigest(w({ st_pa: Uint8Array.of(1), st_pd4: Uint8Array.of(2) })),
       conductCheckpointFollows: w => conductCheckpointFollows(w(second), w(checkpoint)),
       conductCheckpointSigners: w => conductCheckpointSigners(w(second), w(trust), w(endorsements)),
@@ -120,35 +120,20 @@ describe("conduct inputs are snapshotted once at every public entry", () => {
   });
 });
 
-describe("conduct trust schedule", () => {
-  const rotated: ConductCheckpointTrust = { publicKeys: [keys[0]!.publicKey, keys[1]!.publicKey, keys[3]!.publicKey], threshold: 2 };
-  const rotation: ConductTrustSchedule = [{ fromHeight: 0n, trust }, { fromHeight: 2n, trust: rotated }];
-
-  it("picks the epoch covering a height, and refuses a schedule that does not start at 0 or does not increase", () => {
-    expect(conductTrustAt(rotation, 0n)).toEqual(trust);
-    expect(conductTrustAt(rotation, 1n)).toEqual(trust);
-    expect(conductTrustAt(rotation, 2n)).toEqual(rotated);
-    expect(conductTrustAt(rotation, 99n)).toEqual(rotated);
-    for (const bad of [[], [{ fromHeight: 1n, trust }], [{ fromHeight: 0n, trust }, { fromHeight: 0n, trust: rotated }],
-      [{ fromHeight: 0n, trust }, { fromHeight: 3n, trust: rotated }, { fromHeight: 2n, trust }], [{ fromHeight: 0n, trust: { ...trust, threshold: 1 } }],
-      [{ fromHeight: 0, trust }]]) {
-      expect(() => conductTrustAt(bad as never, 0n), JSON.stringify(bad, (_, v) => (typeof v === "bigint" ? `${v}n` : v))).toThrow();
-      expect(verifyConductCheckpointChain([{ checkpoint, endorsements: [signBy(0, checkpoint), signBy(1, checkpoint)] }], bad as never)).toBe(false);
-    }
-  });
-
-  it("verifies each link under the epoch covering its height: a rotation passes across the handoff, a retired roster does not outlive its epoch", () => {
-    const c1 = next(checkpoint, 1n);
-    const c2 = next(c1, 2n);
-    const links = [
-      { checkpoint, endorsements: [signBy(0, checkpoint), signBy(2, checkpoint)] },
-      { checkpoint: c1, endorsements: [signBy(1, c1), signBy(2, c1)] },
-      { checkpoint: c2, endorsements: [signBy(0, c2, rotated), signBy(3, c2, rotated)] },
-    ];
-    expect(verifyConductCheckpointChain(links, rotation)).toBe(true);
-    // The retired roster's signatures at height 2 (including retired key 3) are no quorum there.
-    const retired = { checkpoint: c2, endorsements: [signBy(1, c2), signBy(2, c2)] };
-    expect(verifyConductCheckpointChain([links[0]!, links[1]!, retired], rotation)).toBe(false);
-    expect(verifyConductCheckpointChain(links, schedule)).toBe(false);
+describe("snapshotBytes", () => {
+  it("S1: copies the bytes into a fresh Uint8Array whatever species or constructor the source names, and refuses look-alikes", () => {
+    const shared = new Uint8Array(8).fill(0xee);
+    const source = new Uint8Array([1, 2, 3]);
+    Object.defineProperty(source, "constructor", { value: { [Symbol.species]: function () { return shared; } } });
+    const copy = snapshotBytes(source, "bytes");
+    expect(copy).toEqual(new Uint8Array([1, 2, 3]));
+    expect(Object.getPrototypeOf(copy)).toBe(Uint8Array.prototype);
+    expect(copy.buffer).not.toBe(source.buffer);
+    expect(shared.every(b => b === 0xee)).toBe(true);
+    expect(conductVerifierKeysDigest({ a: source })).toBe(conductVerifierKeysDigest({ a: new Uint8Array([1, 2, 3]) }));
+    expect(snapshotBytes(Buffer.from([4, 5]), "bytes")).toEqual(new Uint8Array([4, 5]));
+    const lookAlikes = [new Proxy(new Uint8Array(2), {}), Object.setPrototypeOf(new DataView(new ArrayBuffer(2)), Uint8Array.prototype), new Uint16Array(2),
+      Object.setPrototypeOf({ length: 2, 0: 1, 1: 2 }, Uint8Array.prototype)];
+    for (const fake of lookAlikes) expect(() => snapshotBytes(fake, "bytes")).toThrow("bytes");
   });
 });

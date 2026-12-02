@@ -24,8 +24,17 @@ export function snapshotList(source: unknown, refusal: string, max = Number.MAX_
   return Object.freeze(copy);
 }
 
-/** A copy of a byte string; anything but a real Uint8Array is refused. */
+// The typed array intrinsics, which read a source's internal slots and consult none of its properties: no species, no
+// constructor, no Proxy trap.
+const TYPED_ARRAY = Object.getPrototypeOf(Uint8Array.prototype) as object;
+const typedArrayName = Object.getOwnPropertyDescriptor(TYPED_ARRAY, Symbol.toStringTag)!.get!;
+const typedArrayLength = Object.getOwnPropertyDescriptor(TYPED_ARRAY, "length")!.get!;
+const typedArraySet = Uint8Array.prototype.set;
+
+/** A fresh Uint8Array holding a byte string's bytes; anything but a real Uint8Array (a Buffer is one) is refused. */
 export function snapshotBytes(source: unknown, refusal: string): Uint8Array {
-  if (!(source instanceof Uint8Array)) throw new TypeError(refusal);
-  return Uint8Array.prototype.slice.call(source);
+  if (Reflect.apply(typedArrayName, source, []) !== "Uint8Array") throw new TypeError(refusal);
+  const copy = new Uint8Array(Reflect.apply(typedArrayLength, source, []) as number);
+  Reflect.apply(typedArraySet, copy, [source]);
+  return copy;
 }

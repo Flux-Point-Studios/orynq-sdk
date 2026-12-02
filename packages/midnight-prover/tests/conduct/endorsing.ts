@@ -15,7 +15,7 @@ export type FixtureKey = ReturnType<typeof keyOf>;
 
 export const ROSTER = [1, 2, 3].map(keyOf);
 export const TRUST: ConductCheckpointTrust = { publicKeys: ROSTER.map(k => k.publicKey), threshold: 2 };
-export const SCHEDULE: ConductTrustSchedule = [{ fromHeight: 0n, trust: TRUST }];
+export const SCHEDULE: ConductTrustSchedule = [{ trust: TRUST, anchors: {} }];
 /** The mandate operator, the guard runner whose key authorizes each checkpoint. */
 export const OPERATOR = keyOf(21);
 export const PINNED_KEYS = conductVerifierKeysDigest(REPLAY_FIXTURE_KEYS);
