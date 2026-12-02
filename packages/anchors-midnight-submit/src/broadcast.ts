@@ -1,4 +1,4 @@
-import { midnightExtrinsic, nodeRefusal, type MidnightSource } from "@fluxpointstudios/orynq-sdk-anchors-midnight";
+import { ScaleReader, midnightExtrinsic, nodeRefusal, type MidnightSource } from "@fluxpointstudios/orynq-sdk-anchors-midnight";
 export { nodeRefusal, type NodeRefusal } from "@fluxpointstudios/orynq-sdk-anchors-midnight";
 
 // Substrate's "Transaction Already Imported": the node already holds these exact bytes, so a
@@ -20,8 +20,38 @@ export type NodeValidity =
   | { valid: true; at: string }
   | { valid: false; at: string; refusal: "invalid" | "unknown"; kind: number; custom?: number };
 
-// Substrate's InvalidTransaction::Custom, which carries the runtime's own error code.
-const CUSTOM = 7;
+// Substrate's TransactionValidityError: Invalid(InvalidTransaction), whose kinds run to
+// UnknownOrigin (12) with Custom (7) carrying the runtime's own code, or Unknown(UnknownTransaction),
+// whose kinds run to Custom (2).
+const REFUSALS = { 0: { refusal: "invalid", last: 12, custom: 7 }, 1: { refusal: "unknown", last: 2, custom: 2 } } as const;
+
+// Reads TransactionValidity exactly: Ok(ValidTransaction { priority, requires, provides,
+// longevity, propagate }) or Err(TransactionValidityError), with nothing left over.
+function readValidity(answer: unknown, at: string): NodeValidity {
+  if (typeof answer !== "string" || !/^0x(?:[0-9a-f]{2})+$/.test(answer)) throw new Error("the node's validity answer is malformed");
+  try {
+    const reader = new ScaleReader(Buffer.from(answer.slice(2), "hex"), "validity");
+    const result = reader.u8();
+    if (result === 0) {
+      reader.u64();
+      reader.vec((r) => r.vecBytes());
+      reader.vec((r) => r.vecBytes());
+      reader.u64();
+      if (reader.u8() > 1) throw new Error("propagate is not a boolean");
+      reader.end();
+      return { valid: true, at };
+    }
+    const shape = REFUSALS[reader.u8() as 0 | 1];
+    if (result !== 1 || !shape) throw new Error("not a validity error");
+    const kind = reader.u8();
+    if (kind > shape.last) throw new Error("unknown refusal kind");
+    const custom = kind === shape.custom ? reader.u8() : undefined;
+    reader.end();
+    return { valid: false, at, refusal: shape.refusal, kind, ...(custom === undefined ? {} : { custom }) };
+  } catch {
+    throw new Error("the node's validity answer is malformed");
+  }
+}
 
 // The node's transaction-pool verdict on the exact final bytes, as the runtime's
 // TaggedTransactionQueue_validate_transaction gives it for an external transaction at the node's
@@ -30,17 +60,5 @@ export async function validateOnNode(source: MidnightSource, bytes: Uint8Array):
   const best = await source.node.call<unknown>("chain_getBlockHash", []);
   if (typeof best !== "string" || !/^0x[0-9a-f]{64}$/.test(best)) throw new Error("the node named no best block");
   const at = best.slice(2);
-  const answer = await source.node.call<unknown>("state_call", ["TaggedTransactionQueue_validate_transaction", `0x02${Buffer.from(midnightExtrinsic(bytes)).toString("hex")}${at}`, best]);
-  const result = typeof answer === "string" && /^0x(?:[0-9a-f]{2})+$/.test(answer) ? Buffer.from(answer.slice(2), "hex") : null;
-  if (result?.[0] === 0 && result.length > 1) return { valid: true, at };
-  if (result?.[0] === 1 && result.length >= 3 && result[1]! <= 1) {
-    const refusal = result[1] === 0 ? "invalid" : "unknown";
-    const kind = result[2]!;
-    if (refusal === "invalid" && kind === CUSTOM) {
-      if (result.length !== 4) throw new Error("the node's validity answer is malformed");
-      return { valid: false, at, refusal, kind, custom: result[3]! };
-    }
-    return { valid: false, at, refusal, kind };
-  }
-  throw new Error("the node's validity answer is malformed");
+  return readValidity(await source.node.call<unknown>("state_call", ["TaggedTransactionQueue_validate_transaction", `0x02${Buffer.from(midnightExtrinsic(bytes)).toString("hex")}${at}`, best]), at);
 }

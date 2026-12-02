@@ -7,7 +7,7 @@ import { InMemoryTransactionHistoryStorage, ProtocolVersion, WalletTransaction, 
 import { DustAddress, MidnightBech32m } from "@midnightntwrk/wallet-sdk-address-format";
 import { Lifecycle, type TransactionLifecycleService } from "@midnightntwrk/wallet-sdk-capabilities";
 import { makeIndexerChainVersionProbe } from "@midnightntwrk/wallet-sdk-capabilities/chainVersion";
-import { CustomDustWallet, CustomForkingDustWallet, dustVariantConfigurations, type DefaultDustConfiguration, type DustWalletClass } from "@midnightntwrk/wallet-sdk-dust-wallet";
+import { CustomForkingDustWallet, dustVariantConfigurations, type DefaultDustConfiguration, type DustWalletClass } from "@midnightntwrk/wallet-sdk-dust-wallet";
 import { V1Builder } from "@midnightntwrk/wallet-sdk-dust-wallet/v1";
 import { CoinsAndBalances, SyncService as DustSync, V2Builder } from "@midnightntwrk/wallet-sdk-dust-wallet/v2";
 import { WalletEntrySchema, WalletFacade, mergeWalletEntries, type BalancingRecipe, type DefaultConfiguration, type FacadeState, type LifecycleTx } from "@midnightntwrk/wallet-sdk-facade";
@@ -70,28 +70,33 @@ export const largestCoinFirst: CoinsAndBalances.CoinSelection = (coins) =>
 
 // How the ledger 9 DUST wallet syncs: by replaying every DUST ledger event since genesis, or by the
 // SDK's projections pass, which reads the wallet's own generations and nullifiers and the collapsed
-// commitment tree instead. Projections ignore the ledger 8 to 9 boundary, so they suit a wallet
-// that starts on a chain already past it.
+// commitment tree instead.
 export type DustSync = "events" | "projections";
 
-// The SDK's DustWallet, both ledgers' variants taking coins largest first. With projections it is
-// the ledger 9 variant alone: projections exist on ledger 9 only, and behind a ledger 8 variant
-// the wallet would first replay the chain's whole ledger 8 DUST history.
+// The protocol version of the indexer's newest block. The SDK's own probe asks for the version of
+// the chain's first block, which on a chain that began under ledger 8 starts the ledger 8 variant
+// and replays the whole ledger 8 DUST history before any projections pass can run.
+export const headChainVersionProbe = (indexerHttpUrl: string) => async (): Promise<ProtocolVersion.ProtocolVersion> => {
+  const response = await fetch(indexerHttpUrl, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ query: "query Head { block { protocolVersion } }" }) });
+  const version = response.ok ? ((await response.json()) as { data?: { block?: { protocolVersion?: unknown } } }).data?.block?.protocolVersion : undefined;
+  if (!Number.isSafeInteger(version) || (version as number) < 0) throw new Error("the indexer named no protocol version for its newest block");
+  return ProtocolVersion.ProtocolVersion(BigInt(version as number));
+};
+
+// The SDK's DustWallet, both ledgers' variants taking coins largest first. With projections the
+// ledger 9 variant syncs by projections, and a wallet starts at the variant of the chain's newest
+// block, so on a chain past ledger 9 nothing of the ledger 8 DUST history is replayed.
 function operatorDustWallet(configuration: DefaultDustConfiguration, dustSync: DustSync): DustWalletClass {
   const { v1, v2, migration } = dustVariantConfigurations(configuration);
-  if (dustSync === "projections") {
-    const Ledger9 = CustomDustWallet(v2, new V2Builder().withDefaults().withSync(DustSync.makeEventLessSyncService, DustSync.makeEventLessSyncCapability).withStartAuxDefaults().withCoinSelection(() => largestCoinFirst));
-    // The single-variant class restores by throwing; the wallet reads states back through tryRestore.
-    return class extends Ledger9 {
-      static tryRestore(serialized: string) {
-        return Either.try({ try: () => Ledger9.restore(serialized), catch: (error) => error });
-      }
-    } as unknown as DustWalletClass;
-  }
+  const projections = dustSync === "projections";
+  const ledger9 = projections
+    ? new V2Builder().withDefaults().withSync(DustSync.makeEventLessSyncService, DustSync.makeEventLessSyncCapability).withStartAuxDefaults()
+    : new V2Builder().withDefaults();
+  const chainVersionProbe = projections ? headChainVersionProbe(configuration.indexerClientConnection.indexerHttpUrl) : makeIndexerChainVersionProbe(configuration);
   return CustomForkingDustWallet(
-    { ...configuration, chainVersionProbe: makeIndexerChainVersionProbe(configuration) },
+    { ...configuration, chainVersionProbe },
     { builder: new V1Builder().withDefaults().withCoinSelection(() => largestCoinFirst), configuration: v1 },
-    { builder: new V2Builder().withDefaults().withMigration(migration).withCoinSelection(() => largestCoinFirst), configuration: v2 },
+    { builder: ledger9.withMigration(migration).withCoinSelection(() => largestCoinFirst), configuration: v2 },
   );
 }
 

@@ -8,3 +8,5 @@ read from an owner-only file holding exactly
 `{"format":"orynq-oneam-read-session/v1","token":"<uuid>"}` and sent only as the
 `X-Session-Token` header. A file holding anything else is refused, and no error
 carries the token.
+
+`ScaleReader`, the strict SCALE reader, is exported.

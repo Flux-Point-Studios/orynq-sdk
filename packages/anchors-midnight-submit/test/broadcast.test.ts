@@ -81,7 +81,8 @@ describe("validateOnNode: the node's own transaction-pool check, without submitt
   const answering = (result: string) => node((method) => (method === "chain_getBlockHash" ? best : result));
 
   it("asks the runtime to validate the exact extrinsic as an external transaction at the best block, and sends nothing", async () => {
-    const { source, calls } = answering("0x00" + "00".repeat(40));
+    // Ok(ValidTransaction { priority: 5, requires: [], provides: [[0xaa, 0xbb]], longevity: 64, propagate: true })
+    const { source, calls } = answering("0x00" + "0500000000000000" + "00" + "04" + "08aabb" + "4000000000000000" + "01");
     expect(await validateOnNode(source, tx)).toEqual({ valid: true, at: best.slice(2) });
     expect(calls).toEqual([
       { method: "chain_getBlockHash", params: [] },
@@ -93,10 +94,16 @@ describe("validateOnNode: the node's own transaction-pool check, without submitt
     expect(await validateOnNode(answering("0x010007a6").source, tx)).toEqual({ valid: false, at: best.slice(2), refusal: "invalid", kind: 7, custom: 166 });
     expect(await validateOnNode(answering("0x010004").source, tx)).toEqual({ valid: false, at: best.slice(2), refusal: "invalid", kind: 4 });
     expect(await validateOnNode(answering("0x010101").source, tx)).toEqual({ valid: false, at: best.slice(2), refusal: "unknown", kind: 1 });
+    expect(await validateOnNode(answering("0x010102c3").source, tx)).toEqual({ valid: false, at: best.slice(2), refusal: "unknown", kind: 2, custom: 195 });
   });
 
   it("refuses an answer it cannot read rather than calling it valid", async () => {
-    for (const answer of ["0x", "0x02", "0x0100", "0x0102", "nothex", 7]) {
+    const ok = "0x00" + "0500000000000000" + "00" + "04" + "08aabb" + "4000000000000000" + "01";
+    const malformed = [
+      "0x", "0x02", "0x0100", "0x0102", "0x01000d", "0x010103", "0x010007", "0x010004ff", "0x0101", "nothex", 7,
+      "0x0000", "0x00ff", "0x00" + "00".repeat(8), `${ok}00`, ok.slice(0, -2), ok.slice(0, -2) + "02",
+    ];
+    for (const answer of malformed) {
       await expect(validateOnNode(node((method) => (method === "chain_getBlockHash" ? best : answer)).source, tx)).rejects.toThrow("the node's validity answer is malformed");
     }
     await expect(validateOnNode(node(() => "0x1234").source, tx)).rejects.toThrow("the node named no best block");

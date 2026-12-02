@@ -1,4 +1,6 @@
 import { mkdtempSync, rmSync } from "node:fs";
+import { createServer, type Server } from "node:http";
+import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
@@ -6,8 +8,9 @@ import { Chunk, Effect, Scope, Stream } from "effect";
 import * as L8 from "@midnightntwrk/ledger-v8";
 import * as L9 from "@midnightntwrk/ledger-v9";
 import { SyncService as DustSyncV1 } from "@midnightntwrk/wallet-sdk-dust-wallet/v1";
-import { SyncService as DustSyncV2 } from "@midnightntwrk/wallet-sdk-dust-wallet/v2";
+import { CoreWallet as DustCore, SyncService as DustSyncV2 } from "@midnightntwrk/wallet-sdk-dust-wallet/v2";
 import { WalletFacade } from "@midnightntwrk/wallet-sdk-facade";
+import { filter, firstValueFrom, timeout } from "rxjs";
 import { Sync as ShieldedSyncV1 } from "@midnightntwrk/wallet-sdk-shielded/v1";
 import { Sync as ShieldedSyncV2 } from "@midnightntwrk/wallet-sdk-shielded/v2";
 import { createWalletMnemonicFile } from "../src/keys.js";
@@ -40,28 +43,61 @@ describe("the wallet's sync", () => {
 });
 
 describe("the wallet's DUST sync by projections", () => {
-  // The dust sub-wallet's class: what it was configured with, and what it restores a saved state through.
-  const dustClass = (facade: { dust: object }) => facade.dust.constructor as unknown as { configuration: Record<string, unknown>; startWithSecretKey?: unknown; variantWrittenBy?: unknown };
+  // An indexer whose first block reports ledger 8's protocol version and whose newest block ledger 9's.
+  let graphql: Server;
+  let endpoints: typeof OFFLINE;
+  beforeAll(async () => {
+    graphql = createServer((req, res) => {
+      let body = "";
+      req.on("data", (chunk) => (body += chunk));
+      req.on("end", () => {
+        const first = /offset/.test(JSON.parse(body).query as string);
+        res.writeHead(200, { "content-type": "application/json" });
+        res.end(JSON.stringify({ data: { block: { height: first ? 0 : 3667446, hash: "ab".repeat(32), protocolVersion: first ? 22000 : 2001100, timestamp: 1, ledgerParameters: "", zswapMerkleTreeRoot: "", parentHash: "cd".repeat(32), author: null } } }));
+      });
+    });
+    await new Promise<void>((resolve) => graphql.listen(0, "127.0.0.1", resolve));
+    const url = `http://127.0.0.1:${(graphql.address() as AddressInfo).port}/graphql`;
+    endpoints = { ...OFFLINE, indexer: url };
+  });
+  afterAll(() => new Promise<void>((resolve) => graphql.close(() => resolve())));
 
-  it("runs the ledger 9 variant alone, never asking the chain's first block for a ledger to start at, and reads its own saved state back", async () => {
+  it("after a projections pass against a ledger 9 tip, the DUST wallet acts at that tip's version", async () => {
+    const params = L9.LedgerParameters.initialParameters();
+    const { dustTreeRoots } = await import(new URL("./v2/Utils.js", sdkEntry).href);
+    const roots = dustTreeRoots(DustCore.initEmpty(params.dust, L9.DustSecretKey.fromSeed(new Uint8Array(32).fill(7)), "preprod").state) as { commitment: string; generation: string };
+    vi.spyOn(indexer.BlockHash, "run").mockImplementation(() => Effect.succeed({ block: {
+      height: 1234, hash: "ab".repeat(32), protocolVersion: 2001100, ledgerParameters: Buffer.from(params.serialize()).toString("hex"), timestamp: Date.now(),
+      zswapEndIndex: 0, dustCommitmentEndIndex: 0, dustGenerationEndIndex: 0,
+      dustCommitmentMerkleTreeRoot: roots.commitment === "" ? null : roots.commitment, dustGenerationMerkleTreeRoot: roots.generation === "" ? null : roots.generation,
+    } }));
+    const init = vi.spyOn(WalletFacade, "init");
+    const mnemonicFile = join(dir, "projections-fee.mnemonic");
+    createWalletMnemonicFile(mnemonicFile);
+    opened.push(await openWallet({ network: "preprod", mnemonicFile, endpoints, source: liveSource(), zkDir: "/nonexistent", dustSync: "projections" }));
+    const facade = (await init.mock.results.at(-1)!.value) as WalletFacade;
+    const synced = await firstValueFrom(facade.state().pipe(filter((state) => state.dust.progress.isStrictlyComplete()), timeout(60_000)));
+    // The facade acts at its sub-wallets' lowest version; the shielded and unshielded wallets follow
+    // the chain's version signals, so the DUST wallet must not hold it below ledger 9.
+    expect(synced.dust.protocolVersion).toBe(2001100n);
+  });
+
+  const dustConfiguration = (facade: { dust: object }) =>
+    (facade.dust.constructor as unknown as { configuration: { chainVersionProbe: () => Promise<bigint> } }).configuration;
+
+  it("starts at the variant of the chain's newest block, where events start at its first block's, and reads its own saved state back", async () => {
     const init = vi.spyOn(WalletFacade, "init");
     const mnemonicFile = join(dir, "projections.mnemonic");
     createWalletMnemonicFile(mnemonicFile);
-    const events = await openWallet({ network: "preprod", mnemonicFile, endpoints: OFFLINE, source: liveSource(), zkDir: "/nonexistent" });
-    opened.push(events);
-    const eventsDust = dustClass(await init.mock.results.at(-1)!.value);
-    expect("chainVersionProbe" in eventsDust.configuration).toBe(true);
-    expect(typeof eventsDust.variantWrittenBy).toBe("function");
+    opened.push(await openWallet({ network: "preprod", mnemonicFile, endpoints, source: liveSource(), zkDir: "/nonexistent" }));
+    expect(await dustConfiguration(await init.mock.results.at(-1)!.value).chainVersionProbe()).toBe(22000n);
 
     const stateFile = join(dir, "projections.state.json");
-    const projections = await openWallet({ network: "preprod", mnemonicFile, endpoints: OFFLINE, source: liveSource(), zkDir: "/nonexistent", dustSync: "projections", stateFile });
-    const projectionsDust = dustClass(await init.mock.results.at(-1)!.value);
-    expect("chainVersionProbe" in projectionsDust.configuration).toBe(false);
-    expect(projectionsDust.variantWrittenBy).toBeUndefined();
-    expect(typeof projectionsDust.startWithSecretKey).toBe("function");
+    const projections = await openWallet({ network: "preprod", mnemonicFile, endpoints, source: liveSource(), zkDir: "/nonexistent", dustSync: "projections", stateFile });
+    expect(await dustConfiguration(await init.mock.results.at(-1)!.value).chainVersionProbe()).toBe(2001100n);
     expect(await projections.saveState()).toEqual({ saved: true });
     await projections.close();
-    opened.push(await openWallet({ network: "preprod", mnemonicFile, endpoints: OFFLINE, source: liveSource(), zkDir: "/nonexistent", dustSync: "projections", stateFile }));
+    opened.push(await openWallet({ network: "preprod", mnemonicFile, endpoints, source: liveSource(), zkDir: "/nonexistent", dustSync: "projections", stateFile }));
   });
 });
 

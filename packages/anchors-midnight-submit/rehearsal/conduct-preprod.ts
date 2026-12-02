@@ -67,13 +67,15 @@ interface Intent {
   payer: string;
   maxFeeDustPerTransaction: string;
   transactions: ["conduct-replay-v1 deploy", "conduct-replay-v1 st_pa"];
+  // The sha256 of each replay circuit's verifier key the deploy writes on chain.
+  verifierKeys: Record<string, string>;
   expiresAt: string;
 }
 
 function readIntent(file: string): { intent: Intent; sha256: string } {
   const text = readFileSync(file, "utf8");
   const intent = JSON.parse(text) as Intent;
-  const fields = ["network", "genesis", "payer", "maxFeeDustPerTransaction", "transactions", "expiresAt"];
+  const fields = ["network", "genesis", "payer", "maxFeeDustPerTransaction", "transactions", "verifierKeys", "expiresAt"];
   if (Object.keys(intent).sort().join() !== [...fields].sort().join()) throw new Error("the intent names other fields than the approved ones");
   if (intent.network !== NETWORK || intent.genesis !== PREPROD_GENESIS) throw new Error("the intent does not target Midnight preprod");
   if (JSON.stringify(intent.transactions) !== JSON.stringify(["conduct-replay-v1 deploy", "conduct-replay-v1 st_pa"])) throw new Error("the intent names other transactions");
@@ -132,6 +134,8 @@ function assertExact(bytes: Uint8Array, expected: { deploy: L9.ContractState; ad
 }
 
 // The node must accept the exact bytes, and refuse them with one bit of the call's proof flipped, before they leave.
+// The flipped bytes still decode as the same transaction, so the node's refusal is of the proof, which it states as
+// the runtime's own custom code.
 async function nodeChecks(source: MidnightSource, final: FinalTransaction, bytes: Uint8Array): Promise<{ exact: NodeValidity; alteredProof?: NodeValidity }> {
   const exact = await validateOnNode(source, bytes);
   if (!exact.valid) throw new Error(`the node refuses the prepared bytes: ${JSON.stringify(exact)}; nothing was sent`);
@@ -144,8 +148,11 @@ async function nodeChecks(source: MidnightSource, final: FinalTransaction, bytes
   if (at <= 0 || Buffer.from(bytes).indexOf(proof, at + 1) !== -1) throw new Error("the call's proof is not found once in the final bytes");
   const altered = Uint8Array.from(bytes);
   altered[at + proof.length - 1]! ^= 1;
+  const reread = finalTransaction(altered);
+  if (!(reread instanceof L9.Transaction) || reread.intents?.size !== final.intents?.size) throw new Error("the bytes with one proof bit flipped no longer decode as the same transaction");
   const alteredProof = await validateOnNode(source, altered);
   if (alteredProof.valid) throw new Error("the node accepts the bytes with an altered proof, so its acceptance says nothing of the proof; nothing was sent");
+  if (alteredProof.refusal !== "invalid" || alteredProof.custom === undefined) throw new Error(`the node refuses the altered proof other than with the runtime's own code: ${JSON.stringify(alteredProof)}; nothing was sent`);
   return { exact, alteredProof };
 }
 
@@ -159,12 +166,14 @@ async function run(intentFile: string, out: string) {
   log("chain", { ...(await assertPreprod(source)), runtime: await assertKnownRuntime(source, NETWORK, [LEDGER9_RUNTIME]), intentSha256 });
   const pins = JSON.parse(readFileSync(join(prover, "circuits/conduct/pins.json"), "utf8"));
   const replay: KeyedReplay = await loadKeyedReplay(PATHS.keyed, PATHS.pinned, pins);
-  log("replay-build", { verifierKeys: Object.fromEntries([...replay.keys].map(([name, key]) => [name, sha256(key.verifierKey)])) });
+  const verifierKeys = Object.fromEntries([...replay.keys].map(([name, key]) => [name, sha256(key.verifierKey)]));
+  log("replay-build", { verifierKeys });
+  if (JSON.stringify(Object.entries(verifierKeys).sort()) !== JSON.stringify(Object.entries(intent.verifierKeys).sort())) throw new Error("the keyed replay build's verifier keys are not the approved ones");
   const { opening, record } = await mandateAndStep(out);
   log("mandate-and-guarded-action", record);
 
   const journalPath = join(PATHS.state, "conduct-journal.sqlite");
-  const wallet: OperatorWallet = await openWallet({ network: NETWORK, mnemonicFile: join(home, ".secrets/orynq-midnight-preprod/wallet-a.mnemonic"), endpoints, source, zkDir: PATHS.zk, stateFile: join(PATHS.state, "walletA.state.json"), journals: [journalPath] });
+  const wallet: OperatorWallet = await openWallet({ network: NETWORK, mnemonicFile: join(home, ".secrets/orynq-midnight-preprod/wallet-a.mnemonic"), endpoints, source, zkDir: PATHS.zk, stateFile: join(PATHS.state, "walletA-projections.state.json"), journals: [journalPath], dustSync: "projections" });
   const journal = openJournal(journalPath);
   try {
     if (wallet.addresses.unshielded !== intent.payer) throw new Error(`the wallet is ${wallet.addresses.unshielded}, not the approved payer ${intent.payer}`);
@@ -177,13 +186,28 @@ async function run(intentFile: string, out: string) {
     const atoms = opening.statement.atoms as Uint8Array, genesis = opening.statement.prevRollHex as Uint8Array, target = opening.statement.rollAfter as Uint8Array;
     const mandateCommitment = String(record.mandate && (record.mandate as { commitment: string }).commitment);
 
-    // What a human confirms of the bytes before they leave, held against the approved intent.
+    // What a human confirms of the bytes before they leave, new or resumed from the journal, held against the approved
+    // intent: its payer, fee cap and expiry, and Midnight preprod.
+    const expiresAt = Date.parse(intent.expiresAt);
     const confirm = async (what: string, prepared: PreparedBytes, extra: Record<string, unknown>) => {
-      const summary = { what, network: NETWORK, genesis: PREPROD_GENESIS, payer: prepared.payer, txHash: prepared.txHash, ttl: prepared.ttl.toISOString(), feeDust: dust(prepared.declaredFee), capDust: intent.maxFeeDustPerTransaction, ...extra };
+      const summary = { what, network: NETWORK, genesis: PREPROD_GENESIS, payer: prepared.payer, txHash: prepared.txHash, ttl: prepared.ttl.toISOString(), feeDust: dust(prepared.declaredFee), capDust: intent.maxFeeDustPerTransaction, ...(prepared.journal ? { journal: prepared.journal } : {}), ...extra };
       log("intent-check", summary);
       if (prepared.payer !== intent.payer) throw new Error("the bytes are paid by another wallet than the approved payer");
       if (prepared.declaredFee > cap) throw new Error(`the fee ${dust(prepared.declaredFee)} DUST exceeds the approved cap ${intent.maxFeeDustPerTransaction}`);
+      if (Date.now() >= expiresAt || prepared.ttl.getTime() > expiresAt) throw new Error("the approved intent expires before these bytes could land");
       await assertPreprod(source);
+    };
+    const ttlNow = () => new Date(Math.min(Date.now() + 15 * 60_000, expiresAt));
+    // The journal's live row for `sends`' key, as the bytes a human confirms again before they are resumed.
+    const resumed = (held: NonNullable<Awaited<ReturnType<ReturnType<typeof confirmedSends>["held"]>>>): PreparedBytes => ({
+      network: NETWORK, txHash: held.txHash, bytes: held.bytes, ttl: held.ttl, declaredFee: declaredFee(finalTransaction(held.bytes)),
+      ...(held.payer ? { payer: held.payer } : {}), journal: { state: held.state, broadcasts: held.broadcasts, expired: held.expired },
+    });
+    // Recovery files a run writes for bytes it is about to send; ones left from bytes the journal never held are refused
+    // before new bytes are prepared, so no fee is paid for bytes that cannot be recorded.
+    const refuseStale = (...files: string[]) => {
+      const left = files.filter(file => existsSync(join(out, file)));
+      if (left.length) throw new Error(`${left.join(", ")} in ${out} name bytes the journal does not hold; move them aside, then rerun`);
     };
     // Bytes that fail a check before they leave are never sent, and their DUST is freed.
     const released = async (final: FinalTransaction, checks: () => Promise<void>) => {
@@ -197,30 +221,34 @@ async function run(intentFile: string, out: string) {
     // The deploy: its address is fixed when its bytes are first prepared, and kept beside the journal.
     const deployFile = join(out, "deploy.json");
     let deployment = existsSync(deployFile) ? (JSON.parse(readPrivateFile(deployFile)) as { address: string; stateHex: string }) : null;
+    const deployKey = (address: string) => keyOf(DEPLOY_KIND, address, mandateCommitment, hex(target));
     const specVersion = await runtimeNow();
     const parameters = await ledger9Parameters(source, NETWORK, specVersion);
     let deployed: { txHash: string; height: number; blockHash: string };
     if (deployment) {
-      const sends = confirmedSends(journalling, keyOf(DEPLOY_KIND, deployment.address, mandateCommitment, hex(target)), "conduct deploy", "a conduct replay deploy");
+      const sends = confirmedSends(journalling, deployKey(deployment.address), "conduct deploy", "a conduct replay deploy");
       const held = await sends.held();
-      if (!held) throw new Error(`${deployFile} names a deploy the journal does not hold live; move it aside to prepare a new one`);
-      const landed = await sends.submit({ network: NETWORK, txHash: held.txHash, bytes: held.bytes, ttl: held.ttl, declaredFee: declaredFee(finalTransaction(held.bytes)), ...(held.payer ? { payer: held.payer } : {}), journal: { state: held.state, broadcasts: held.broadcasts, expired: held.expired } });
+      if (!held) throw new Error(`${deployFile} names a deploy the journal does not hold live; move deploy.json, deploy.tx and deploy-intent.json aside to prepare a new one`);
+      const prepared = resumed(held);
+      await confirm("conduct-replay-v1 deploy (resumed)", prepared, { address: deployment.address });
+      const landed = await sends.submit(prepared);
       deployed = { txHash: landed.txHash, height: landed.height, blockHash: landed.blockHash };
     } else {
+      refuseStale("deploy.tx", "deploy-intent.json");
       const state = replayInitialState(replay, { atoms, genesis, targets: [target] }, opening);
-      const ttl = new Date(Date.now() + 15 * 60_000);
+      const ttl = ttlNow();
       const { tx, deploy } = replayDeploy(NETWORK, state, ttl);
       const address = String(deploy.address);
       const { prepared, final } = await prepare(tx, ttl, bytes => assertExact(bytes, { deploy: state, address }), parameters);
       deployment = { address, stateHex: hex(state.serialize()) };
       await released(final, async () => {
-        await confirm("conduct-replay-v1 deploy", prepared, { address, checkpoint: { mandateAtoms: sha256(atoms), genesis: hex(genesis), target: hex(target), count: 1 }, verifierKeys: [...replay.keys.keys()] });
+        await confirm("conduct-replay-v1 deploy", prepared, { address, checkpoint: { mandateAtoms: sha256(atoms), genesis: hex(genesis), target: hex(target), count: 1 }, verifierKeys });
         log("node-validity", { what: "deploy", ...(await nodeChecks(source, final, prepared.bytes)) });
+        writePrivateFile(deployFile, JSON.stringify(deployment));
+        writePrivateFile(join(out, "deploy.tx"), hex(prepared.bytes));
+        writePrivateFile(join(out, "deploy-intent.json"), JSON.stringify({ key: deployKey(address), transactionFile: join(out, "deploy.tx") }));
       });
-      writePrivateFile(deployFile, JSON.stringify(deployment));
-      writePrivateFile(join(out, "deploy.tx"), hex(prepared.bytes));
-      writePrivateFile(join(out, "deploy-intent.json"), JSON.stringify({ key: keyOf(DEPLOY_KIND, address, mandateCommitment, hex(target)), transactionFile: join(out, "deploy.tx") }));
-      const landed = await confirmedSends(journalling, keyOf(DEPLOY_KIND, address, mandateCommitment, hex(target)), "conduct deploy", "a conduct replay deploy").submit(prepared);
+      const landed = await confirmedSends(journalling, deployKey(address), "conduct deploy", "a conduct replay deploy").submit(prepared);
       deployed = { txHash: landed.txHash, height: landed.height, blockHash: landed.blockHash };
     }
     log("deployed", { address: deployment.address, ...deployed });
@@ -232,12 +260,15 @@ async function run(intentFile: string, out: string) {
     let stepBytes: Uint8Array;
     if (stepped) {
       stepBytes = stepped.bytes;
-      await stepSends.submit({ network: NETWORK, txHash: stepped.txHash, bytes: stepped.bytes, ttl: stepped.ttl, declaredFee: declaredFee(finalTransaction(stepped.bytes)), ...(stepped.payer ? { payer: stepped.payer } : {}), journal: { state: stepped.state, broadcasts: stepped.broadcasts, expired: stepped.expired } });
+      const prepared = resumed(stepped);
+      await confirm(`conduct-replay-v1 ${opening.circuit} (resumed)`, prepared, { address: deployment.address });
+      await stepSends.submit(prepared);
     } else {
+      refuseStale("step.tx", "step-intent.json");
       const raw = await contractStateOnNode(source, deployment.address);
       if (!raw) throw new Error(`the node holds no contract at ${deployment.address}`);
       const before = L9.ContractState.deserialize(Buffer.from(raw.replace(/^0x/, ""), "hex"));
-      const ttl = new Date(Date.now() + 15 * 60_000);
+      const ttl = ttlNow();
       const stepParameters = await ledger9Parameters(source, NETWORK, await runtimeNow());
       const { tx } = replayCall(replay, NETWORK, deployment.address, before, opening, stepParameters, ttl);
       const started = Date.now();
@@ -246,10 +277,10 @@ async function run(intentFile: string, out: string) {
       await released(final, async () => {
         await confirm(`conduct-replay-v1 ${opening.circuit}`, prepared, { address: deployment!.address, statement: { rollAfter: hex(target), mandateCommitment } });
         log("node-validity", { what: opening.circuit, ...(await nodeChecks(source, final, prepared.bytes)) });
+        writePrivateFile(join(out, "step.tx"), hex(prepared.bytes));
+        writePrivateFile(join(out, "step-intent.json"), JSON.stringify({ key: stepKey, transactionFile: join(out, "step.tx") }));
       });
       stepBytes = prepared.bytes;
-      writePrivateFile(join(out, "step.tx"), hex(prepared.bytes));
-      writePrivateFile(join(out, "step-intent.json"), JSON.stringify({ key: stepKey, transactionFile: join(out, "step.tx") }));
       await stepSends.submit(prepared);
     }
     stepped = await stepSends.held();

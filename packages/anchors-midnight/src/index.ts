@@ -34,6 +34,7 @@ export {
 } from "./grandpa.js";
 export type { AuthoritySet, BlockRef, FinalityCheckpoint, FinalityProof, FinalityResult, FinalityRpc, GrandpaJustification } from "./grandpa.js";
 export { blockfrostEndpoints, contractStateOnNode, finalityRpc, midnightSource, nodeRefusal, oneamEndpoints, sourceEndpoints } from "./source.js";
+export { ScaleReader } from "./scale.js";
 export type { IndexedAction, IndexedTransaction, MidnightSource, NodeRefusal, SourceEndpoints } from "./source.js";
 export {
   headerFromRpc,
