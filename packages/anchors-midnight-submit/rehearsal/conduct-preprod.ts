@@ -29,7 +29,8 @@ import { syncWithCheckpoints } from "../src/sync.js";
 import { openWallet, type OperatorWallet } from "../src/wallet.js";
 import { provingService } from "../src/zk.js";
 import { actionOf, STEP_FIXTURE, stepOpeningOf, stepWorld, traceWorld, type StepOpening, type StepWorld } from "../../midnight-prover/tests/conduct/steps.js";
-import { loadKeyedReplay, replayCall, replayDeploy, replayInitialState, replayLedger, type KeyedReplay } from "../../midnight-prover/tests/conduct/replay-ledger9.js";
+import { replayDeployState } from "../../midnight-prover/src/conduct-replay.js";
+import { keyedBuild, loadKeyedReplay, replayCall, replayDeploy, replayLedger, type KeyedReplay } from "../../midnight-prover/tests/conduct/replay-ledger9.js";
 import { genesisCheckpoint } from "../../midnight-prover/tests/conduct/replay.js";
 
 const NETWORK = "preprod" as const;
@@ -286,7 +287,7 @@ async function runLocked(intent: Intent, intentSha256: string, cap: bigint, out:
       deployed = { txHash: landed.txHash, height: landed.height, blockHash: landed.blockHash };
     } else {
       refuseStale("deploy.tx", "deploy-intent.json", "step.tx", "step-intent.json");
-      const state = replayInitialState(replay, genesisCheckpoint(atoms, [target]), opening);
+      const state = replayDeployState(9, keyedBuild(replay), genesisCheckpoint(atoms, [target]));
       const ttl = ttlNow();
       const { tx, deploy } = replayDeploy(NETWORK, state, ttl);
       const address = String(deploy.address);

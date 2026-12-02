@@ -2,12 +2,12 @@ import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { createPrivateKey, createPublicKey, sign } from "node:crypto";
 import {
-  CONDUCT_CHAIN_GENESIS_ROOT, CONDUCT_GENESIS_CURSOR, conductVerifierKeysDigest, endorseConductCheckpoint, mandateCommitmentHex,
-  type ConductReplayCursor,
+  CONDUCT_CHAIN_GENESIS_ROOT, CONDUCT_GENESIS_CURSOR, conductVerifierKeysDigest, mandateCommitmentHex, type ConductReplayCursor,
 } from "@fluxpointstudios/orynq-sdk-conduct";
 import { describe, expect, it } from "vitest";
+import { endorseReplayCheckpoint, replayCursor } from "../../src/conduct-replay.js";
 import {
-  deployReplay, genesisCheckpoint, REPLAY_FIXTURE_KEYS, REPLAY_MUTANTS, replayCursor, tracedPayments, type RecordedPayment, type ReplayDeployment,
+  deployReplay, genesisCheckpoint, REPLAY_FIXTURE_KEYS, REPLAY_MUTANTS, replayBuild, tracedPayments, type RecordedPayment, type ReplayDeployment,
 } from "./replay.js";
 import { runCase, STEP_FIXTURE, stepOpeningOf, worldOf, type StepOpening } from "./steps.js";
 
@@ -22,7 +22,7 @@ interface Poised { readonly deployment: ReplayDeployment; readonly last: StepOpe
 // The first of `payments` opens a checkpoint at the genesis cursor; the rest follow in it.
 async function inOneCheckpoint(unit: string, payments: readonly RecordedPayment[]): Promise<Poised> {
   const openings = await tracedPayments(world, payments);
-  const deployment = await deployReplay(genesisCheckpoint(openings[0]!.statement.atoms as Uint8Array, openings.map(o => o.statement.rollAfter as Uint8Array)), openings[0]!, unit);
+  const deployment = await deployReplay(genesisCheckpoint(openings[0]!.statement.atoms as Uint8Array, openings.map(o => o.statement.rollAfter as Uint8Array)), unit);
   for (const o of openings.slice(0, -1)) deployment.js(o);
   return { deployment, last: openings.at(-1)! };
 }
@@ -30,10 +30,10 @@ async function inOneCheckpoint(unit: string, payments: readonly RecordedPayment[
 // The first `split` openings replay in a genesis checkpoint; the next one opens a second checkpoint at its end cursor.
 async function acrossCheckpoints(unit: string, openings: readonly StepOpening[], split: number, start: (end: ConductReplayCursor) => ConductReplayCursor = end => end): Promise<Poised> {
   const atoms = openings[0]!.statement.atoms as Uint8Array;
-  const first = await deployReplay(genesisCheckpoint(atoms, openings.slice(0, split).map(o => o.statement.rollAfter as Uint8Array)), openings[0]!, unit);
+  const first = await deployReplay(genesisCheckpoint(atoms, openings.slice(0, split).map(o => o.statement.rollAfter as Uint8Array)), unit);
   for (const o of openings.slice(0, split)) first.js(o);
   const last = openings[split]!;
-  const deployment = await deployReplay({ atoms, height: 1n, predecessor: "ee".repeat(32), start: start(replayCursor(first.ledger())), targets: [last.statement.rollAfter as Uint8Array] }, last, unit);
+  const deployment = await deployReplay({ atoms, height: 1n, predecessor: "ee".repeat(32), start: start(replayCursor(first.ledger())), targets: [last.statement.rollAfter as Uint8Array] }, unit);
   return { deployment, last };
 }
 
@@ -69,7 +69,7 @@ const CASES: Readonly<Record<string, Judged>> = {
     poise: async unit => {
       const [o] = await tracedPayments(world, [pay(0n, 3n, 5n, 0n)]);
       const deployment = await deployReplay({ atoms: o!.statement.atoms as Uint8Array, height: 1n, predecessor: "ee".repeat(32),
-        start: { ...CONDUCT_GENESIS_CURSOR, windowIndex: 1n }, targets: [o!.statement.rollAfter as Uint8Array] }, o!, unit);
+        start: { ...CONDUCT_GENESIS_CURSOR, windowIndex: 1n }, targets: [o!.statement.rollAfter as Uint8Array] }, unit);
       return { deployment, last: o! };
     },
   },
@@ -103,11 +103,11 @@ const CASES: Readonly<Record<string, Judged>> = {
   },
 };
 
-// The refusal an endorser gives the honest genesis checkpoint of `unit`'s deployment, as it reads that deployment's
-// ledger; "signed" where it signs.
+// The refusal an endorser holding the pinned replay build gives the honest genesis checkpoint of `unit`'s deployment, as it
+// reads that deployment; "signed" where it signs.
 async function endorsement(unit: string): Promise<string> {
   const [o] = (await runCase(cumulative, 0)).map(e => stepOpeningOf(e, world)) as [StepOpening];
-  const deployment = await deployReplay(genesisCheckpoint(o.statement.atoms as Uint8Array, [o.statement.rollAfter as Uint8Array]), o, unit);
+  const deployment = await deployReplay(genesisCheckpoint(o.statement.atoms as Uint8Array, [o.statement.rollAfter as Uint8Array]), unit);
   deployment.js(o);
   const privateKey = createPrivateKey({ format: "der", type: "pkcs8", key: Buffer.concat([Buffer.from("302e020100300506032b657004220420", "hex"), Buffer.alloc(32, 1)]) });
   const publicKey = createPublicKey(privateKey).export({ format: "der", type: "spki" }).subarray(-32).toString("hex");
@@ -118,7 +118,8 @@ async function endorsement(unit: string): Promise<string> {
     measurementDigest: "66".repeat(32),
   };
   const endorser = { publicKey, verifierKeysDigest, claim: (_position: string, root: string) => root, sign: (digest: Uint8Array) => new Uint8Array(sign(null, digest, privateKey)) };
-  return endorseConductCheckpoint(endorser, checkpoint, { publicKeys: [publicKey], threshold: 1 }, { mandate: world.mandate, ledger: deployment.view(), predecessor: null }).then(() => "signed", (error: Error) => error.message);
+  const evidence = { mandate: world.mandate, ledger: deployment.ledgerVersion, deployTransaction: deployment.deployTransaction, contractState: deployment.contractState(), predecessor: null };
+  return endorseReplayCheckpoint(endorser, checkpoint, { publicKeys: [publicKey], threshold: 1 }, await replayBuild(), evidence).then(() => "signed", (error: Error) => error.message);
 }
 
 // The replay mutants whose kill is an endorser's refusal of the honest checkpoint their deployment replays.
@@ -166,7 +167,7 @@ describe("the replay discrimination mutants are killed, with the compiled unit a
 
   it.each(ENDORSER_KILLS)("%s: an endorser signs the honest checkpoint the unit replays, and refuses the mutant's", async id => {
     expect(await endorsement("replay"), "control").toBe("signed");
-    expect(await endorsement(`mutants/${id}`), `mutant ${id} survived`).toMatch(/deployed at another height, predecessor or start cursor/);
+    expect(await endorsement(`mutants/${id}`), `mutant ${id} survived`).toMatch(/deploy state is not what the pinned replay constructor deploys/);
   });
 
   // The ZKIR leg's own control: the refusals above at ZKIR mean something only if a dropped constraint shows there.

@@ -92,9 +92,11 @@ export {
   CONDUCT_CHAIN_GENESIS_ROOT,
   CONDUCT_GENESIS_CURSOR,
   conductCheckpointDigest,
+  conductCheckpointFollows,
   conductCheckpointRoot,
+  conductCheckpointSigners,
+  conductCursorsEqual,
   conductVerifierKeysDigest,
-  endorseConductCheckpoint,
   verifyConductCheckpoint,
   verifyConductCheckpointChain,
 } from "./checkpoint.js";
@@ -103,8 +105,5 @@ export type {
   ConductCheckpointSignature,
   ConductCheckpointTrust,
   ConductCheckpointV1,
-  ConductEndorsementEvidence,
-  ConductEndorser,
   ConductReplayCursor,
-  ConductReplayLedgerView,
 } from "./checkpoint.js";

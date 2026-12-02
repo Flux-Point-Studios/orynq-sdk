@@ -6,7 +6,8 @@ import * as runtime from "@midnight-ntwrk/compact-runtime";
 import * as L9 from "@midnightntwrk/ledger-v9";
 import { provingProvider } from "@midnightntwrk/zkir-v2";
 import { runCase, STEP_FIXTURE, stepOpeningOf, worldOf } from "./conduct/steps.js";
-import { loadKeyedReplay, replayCall, replayDeploy, replayInitialState } from "./conduct/replay-ledger9.js";
+import { replayDeployState } from "../src/conduct-replay.js";
+import { keyedBuild, loadKeyedReplay, replayCall, replayDeploy } from "./conduct/replay-ledger9.js";
 import { genesisCheckpoint } from "./conduct/replay.js";
 
 // Ledger 9 rehearsal of the conduct replay: the keyed build is deployed and each step called, with a real k=17 proof,
@@ -46,7 +47,7 @@ const parameters = L9.LedgerParameters.initialParameters();
 let state = L9.LedgerState.blank(network);
 const apply = (tx: L9.FinalizedTransaction) => state.apply(tx.wellFormed(state, strict, now), new L9.TransactionContext(state, block));
 
-const { tx: deployment, deploy } = replayDeploy(network, replayInitialState(replay, checkpoint, first!), ttl);
+const { tx: deployment, deploy } = replayDeploy(network, replayDeployState(9, keyedBuild(replay), checkpoint), ttl);
 const [deployed, deployResult] = apply((await deployment.prove(provider, cost)).bind());
 assert.equal(deployResult.type, "success");
 state = deployed;

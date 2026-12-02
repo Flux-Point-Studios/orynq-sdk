@@ -1,11 +1,13 @@
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
+import { isDeepStrictEqual } from "node:util";
 import * as runtime from "@midnight-ntwrk/compact-runtime";
-import * as ledger from "@midnightntwrk/ledger-v8";
+import * as L8 from "@midnightntwrk/ledger-v8";
+import * as L9 from "@midnightntwrk/ledger-v9";
 import {
-  actionDigestHex, CONDUCT_CHAIN_GENESIS_ROOT, CONDUCT_GENESIS_CURSOR, mandateCommitmentHex, processTraceSink,
-  type ConductReplayCursor, type ConductReplayLedgerView, type GuardEvent, type PaymentAction,
+  actionDigestHex, CONDUCT_CHAIN_GENESIS_ROOT, CONDUCT_GENESIS_CURSOR, mandateCommitmentHex, processTraceSink, type GuardEvent, type PaymentAction,
 } from "@fluxpointstudios/orynq-sdk-conduct";
+import { replayDeployState, type ReplayBuild, type ReplayCheckpoint, type ReplayContract, type ReplayLedger } from "../../src/conduct-replay.js";
 import { addSpan, createTrace } from "@fluxpointstudios/orynq-sdk-process-trace";
 import { loadUnit, prepareStatefulCheck, type UnitModule } from "./harness.js";
 import { stepOpeningOf, stepWitnessFunctions, type StepOpening, type StepWorld } from "./steps.js";
@@ -17,111 +19,100 @@ export const REPLAY_MUTANTS = [
   "replay_start_guard_clock_dropped", "replay_start_root_dropped", "replay_sealed_start_dropped",
 ];
 
-/**
- * The replay checkpoint a deployment pins: the mandate atoms, its height and predecessor root in the mandate's chain,
- * the cursor it starts at and up to three target roots.
- */
-export interface ReplayCheckpoint {
-  readonly atoms: Uint8Array;
-  readonly height: bigint;
-  readonly predecessor: string;
-  readonly start: ConductReplayCursor;
-  readonly targets: readonly Uint8Array[];
-}
-
 /** The first checkpoint of a mandate's chain, at the genesis cursor. */
 export const genesisCheckpoint = (atoms: Uint8Array, targets: readonly Uint8Array[]): ReplayCheckpoint =>
   ({ atoms, height: 0n, predecessor: CONDUCT_CHAIN_GENESIS_ROOT, start: CONDUCT_GENESIS_CURSOR, targets });
 
-/** The replay constructor's arguments for `checkpoint`. */
-export function replayArguments(checkpoint: ReplayCheckpoint): unknown[] {
-  if (checkpoint.targets.length < 1 || checkpoint.targets.length > 3) throw new Error("a replay checkpoint pins one to three target roots");
-  const padded = [...checkpoint.targets, ...Array.from({ length: 3 - checkpoint.targets.length }, () => new Uint8Array(32))];
-  const { traceRoot, ...counters } = checkpoint.start;
-  return [checkpoint.atoms, checkpoint.height, Buffer.from(checkpoint.predecessor, "hex"), { traceRoot: Buffer.from(traceRoot, "hex"), ...counters },
-    padded, BigInt(checkpoint.targets.length)];
-}
-
-/** The cursor a replay's ledger holds in its working fields. */
-export const replayCursor = (held: Record<string, unknown>): ConductReplayCursor => ({
-  traceRoot: Buffer.from(held.latestRoot as Uint8Array).toString("hex"), nextGuardSequence: held.nextSequence as bigint,
-  nextTraceSequence: held.nextTraceSequence as bigint, windowIndex: held.windowIndex as bigint, spent: held.spent as bigint,
-  lastTimestamp: held.lastTimestamp as bigint, lastGuardClock: held.lastGuardClock as bigint,
-});
-
-// Committed verifier keys of the on-chain proof contract, attached to the replay's operations as stand-ins: the
-// endorser's check compares key bytes and parses none, and the replay's own keys exist only in a keyed build.
+// Committed verifier keys of the on-chain proof contract, attached to the replay's operations as stand-ins: deploy
+// states compare key bytes and parse none, and the replay's own keys exist only in a keyed build.
 const onchainKey = (name: string) => new Uint8Array(readFileSync(resolve(import.meta.dirname, "../../onchain/managed/keys", `${name}.verifier`)));
 export const REPLAY_FIXTURE_KEYS: Readonly<Record<string, Uint8Array>> = { st_ea: onchainKey("proveRolling1"), st_pa: onchainKey("proveRolling1"), st_pd4: onchainKey("proveRolling1") };
 export const OTHER_VERIFIER_KEY = onchainKey("proveCapability");
 
-/** A Ledger 8 or Ledger 9 contract state, as far as an endorser reads one. */
-export interface DeployedReplayState {
-  readonly data: { readonly state: { encode(): unknown } };
-  operations(): Array<string | Uint8Array>;
-  operation(name: string | Uint8Array): { readonly verifierKey?: Uint8Array } | undefined;
-  // Ledger 8 holds a committee key as its hex, Ledger 9 as a tagged value.
-  readonly maintenanceAuthority: { readonly committee: readonly (string | { readonly value: string })[] };
-}
+/** The compiled `unit` (the replay unit or one of its mutants) under the fixture verifier keys. */
+export const replayBuild = async (unit = "replay"): Promise<ReplayBuild> => ({ contract: await loadUnit(unit) as unknown as ReplayContract, verifierKeys: REPLAY_FIXTURE_KEYS });
 
-/** What an endorser reads of the replay deployed at `contractAddress` in `state`. */
-export function replayLedgerView(module: UnitModule, state: DeployedReplayState, contractAddress: string): ConductReplayLedgerView {
-  const held = module.ledger(runtime.StateValue.decode(state.data.state.encode() as never));
-  const start = held.start as (Omit<ConductReplayCursor, "traceRoot"> & { readonly traceRoot: Uint8Array }) | undefined;
-  if (start === undefined) throw new Error("the replay ledger holds no sealed start");
-  return {
-    contractAddress, mandateAtoms: Buffer.from(held.mandate as Uint8Array).toString("hex"), height: held.height as bigint, predecessorRoot: Buffer.from(held.predecessor as Uint8Array).toString("hex"),
-    start: { ...start, traceRoot: Buffer.from(start.traceRoot).toString("hex") }, current: replayCursor(held), complete: held.complete as boolean,
-    verifierKeys: Object.fromEntries(state.operations().map(name => [String(name), state.operation(name)!.verifierKey!])),
-    maintenanceCommittee: state.maintenanceAuthority.committee.map(key => (typeof key === "string" ? key : key.value)),
-  };
-}
-
-/** How a deployment is made: its verifier keys (the fixture keys by default) and its maintenance committee (none by default). */
-export interface ReplayDeployOptions {
-  readonly verifierKeys?: Readonly<Record<string, Uint8Array>>;
-  readonly committee?: readonly string[];
-}
+const LEDGERS = { 8: L8 as unknown as typeof L9, 9: L9 } as const;
+const ledgerOfState = (state: L8.ContractState | L9.ContractState): typeof L9 => (state instanceof L8.ContractState ? LEDGERS[8] : LEDGERS[9]);
+// A deploy needs no proof; a provider that is asked for one fails the test.
+const NO_PROOFS = { check: async () => { throw new Error("a deploy needs no proof"); }, prove: async () => { throw new Error("a deploy needs no proof"); }, lookupKey: async () => undefined };
 
 /**
- * A local Ledger 8 deployment of `checkpoint` from the compiled `unit` (the replay unit or one of its mutants). `view` is
- * what an endorser reads of it. `zk`
- * checks a step's compiled constraints, with every generated JS assert stripped, against the current state; `js` runs
- * it with every assert live and, when it is accepted, advances the state.
+ * A local deployment of `state` (a Ledger 8 or Ledger 9 contract state) whose steps run the compiled `unit`. It holds
+ * the finalized deploy transaction an endorser reads; `contractState` is the state at its address now. `zk` checks a
+ * step's compiled constraints, with every generated JS assert stripped, against the current state; `js` runs it with
+ * every assert live and, when it is accepted, advances the state.
  */
-export async function deployReplay(checkpoint: ReplayCheckpoint, first: StepOpening, unit = "replay", options: ReplayDeployOptions = {}) {
+export async function deployState(state: L8.ContractState | L9.ContractState, unit = "replay") {
+  const lib = ledgerOfState(state);
+  const ledgerVersion: ReplayLedger = lib === LEDGERS[8] ? 8 : 9;
   const module = await loadUnit(unit);
-  const coin = ledger.sampleCoinPublicKey();
-  const initial = (new module.Contract(stepWitnessFunctions(first.witnesses)).initialState as (...args: unknown[]) => { currentContractState: { serialize(): Uint8Array } })(
-    runtime.createConstructorContext(undefined, coin), ...replayArguments(checkpoint));
-  const deployed = ledger.ContractState.deserialize(initial.currentContractState.serialize());
-  for (const [name, key] of Object.entries(options.verifierKeys ?? REPLAY_FIXTURE_KEYS)) {
-    const operation = new ledger.ContractOperation();
-    operation.verifierKey = key;
-    deployed.setOperation(name, operation);
-  }
-  deployed.maintenanceAuthority = new ledger.ContractMaintenanceAuthority([...(options.committee ?? [])], 1);
-  const address = new ledger.ContractDeploy(deployed).address;
-  const ledgerOf = (state: ledger.ContractState) => module.ledger(runtime.StateValue.decode(state.data.state.encode()));
-  let state = deployed;
+  const coin = L8.sampleCoinPublicKey();
+  const deploy = new lib.ContractDeploy(state as L9.ContractState);
+  const address = String(deploy.address);
+  const unproven = lib.Transaction.fromParts("undeployed", undefined, undefined, lib.Intent.new(new Date(Date.now() + 600_000)).addDeploy(deploy));
+  const deployTransaction = (await unproven.prove(NO_PROOFS as never, lib.CostModel.initialCostModel())).bind().serialize();
+  const ledgerOf = (current: L9.ContractState) => module.ledger(runtime.StateValue.decode(current.data.state.encode() as never));
+  let current = lib.ContractState.deserialize(state.serialize());
   return {
-    address,
-    ledger: () => ledgerOf(state),
-    view: () => replayLedgerView(module, state, address),
+    address, ledgerVersion, deployTransaction,
+    ledger: () => ledgerOf(current),
+    contractState: () => current.serialize(),
     js(o: StepOpening, claim = {}) {
-      const context = runtime.createCircuitContext(address, coin, runtime.StateValue.decode(state.data.state.encode()), undefined);
+      const context = runtime.createCircuitContext(address, coin, runtime.StateValue.decode(current.data.state.encode() as never), undefined);
       const result = new module.Contract(stepWitnessFunctions(o.witnesses)).circuits[o.circuit]!(context, { ...o.statement, ...claim });
-      const next = ledger.ContractState.deserialize(deployed.serialize());
-      next.data = new ledger.ChargedState(ledger.StateValue.decode(result.context.currentQueryContext.state.state.encode()));
-      state = next;
+      const next = lib.ContractState.deserialize(current.serialize());
+      next.data = new lib.ChargedState(lib.StateValue.decode(result.context.currentQueryContext.state.state.encode() as never));
+      current = next;
       return ledgerOf(next);
     },
     async zk(o: StepOpening, claim = {}) {
-      return (await prepareStatefulCheck(unit, o.circuit, stepWitnessFunctions(o.witnesses), [{ ...o.statement, ...claim }], state, address, coin)).check();
+      const asLedger8 = new L8.ContractState();
+      asLedger8.data = new L8.ChargedState(L8.StateValue.decode(current.data.state.encode() as never));
+      return (await prepareStatefulCheck(unit, o.circuit, stepWitnessFunctions(o.witnesses), [{ ...o.statement, ...claim }], asLedger8, address, coin)).check();
     },
   };
 }
-export type ReplayDeployment = Awaited<ReturnType<typeof deployReplay>>;
+export type ReplayDeployment = Awaited<ReturnType<typeof deployState>>;
+
+/** A local deployment, on Ledger 8 unless named, of the deploy state `replayDeployState` makes for `checkpoint` from `unit`. */
+export async function deployReplay(checkpoint: ReplayCheckpoint, unit = "replay", ledgerVersion: ReplayLedger = 8): Promise<ReplayDeployment> {
+  return deployState(replayDeployState(ledgerVersion, await replayBuild(unit), checkpoint), unit);
+}
+
+/**
+ * `state` with the ledger cells of `names` copied from `donor`, another state of the replay contract: a deploy state no
+ * constructor makes. A field's cell is the one cell whose copy moves that field's reading.
+ */
+export function withFieldsOf<S extends L8.ContractState | L9.ContractState>(module: UnitModule, state: S, donor: S, names: readonly string[]): S {
+  const decode = (s: S) => runtime.StateValue.decode(s.data.state.encode() as never);
+  const replaced = (root: runtime.StateValue, at: readonly [number, number], cell: runtime.StateValue) => {
+    let out = runtime.StateValue.newArray();
+    for (const [i, value] of root.asArray()!.entries()) {
+      if (i !== at[0]) out = out.arrayPush(value);
+      else {
+        let inner = runtime.StateValue.newArray();
+        for (const [j, field] of value.asArray()!.entries()) inner = inner.arrayPush(j === at[1] ? cell : field);
+        out = out.arrayPush(inner);
+      }
+    }
+    return out;
+  };
+  const from = decode(donor);
+  const cells = (root: runtime.StateValue) => root.asArray()!.flatMap((value, i) => (value.asArray() ?? []).map((cell, j) => [[i, j] as const, cell] as const));
+  let root = decode(state);
+  for (const name of names) {
+    const wanted = module.ledger(from)[name];
+    if (isDeepStrictEqual(module.ledger(root)[name], wanted)) throw new Error(`the donor holds the same ${name}`);
+    const hits = cells(from).filter(([at, cell]) => isDeepStrictEqual(module.ledger(replaced(root, at, cell))[name], wanted));
+    if (hits.length !== 1) throw new Error(`no single cell holds ${name}`);
+    root = replaced(root, hits[0]![0], hits[0]![1]);
+  }
+  const lib = ledgerOfState(state);
+  const forged = lib.ContractState.deserialize(state.serialize());
+  forged.data = new lib.ChargedState(lib.StateValue.decode(root.encode() as never));
+  return forged as S;
+}
 
 /** A payment to "acme" in USD recorded as guard log entry `seq`, with the spend its opening states before it. */
 export interface RecordedPayment {

@@ -6,7 +6,7 @@ import * as runtime from "@midnight-ntwrk/compact-runtime";
 import * as L9 from "@midnightntwrk/ledger-v9";
 import type { ProvingKeyMaterial } from "@midnightntwrk/zkir-v2";
 import type { UnitModule } from "./harness.js";
-import { replayArguments, type ReplayCheckpoint } from "./replay.js";
+import type { ReplayBuild, ReplayContract } from "../../src/conduct-replay.js";
 import { stepWitnessFunctions, type StepOpening } from "./steps.js";
 
 /** A keyed replay build: its generated contract and, per circuit, the key material compactc wrote. */
@@ -33,21 +33,9 @@ export async function loadKeyedReplay(keyedBuild: string, pinnedBuild: string, p
   return { module, keys };
 }
 
-/** The ledger 9 contract state a replay deployment creates: the constructor's state with each circuit's verifier key. */
-export function replayInitialState({ module, keys }: KeyedReplay, checkpoint: ReplayCheckpoint, first: StepOpening): L9.ContractState {
-  const contract = new module.Contract(stepWitnessFunctions(first.witnesses));
-  const constructed = (contract.initialState as (...args: unknown[]) => { currentContractState: runtime.ContractState })(
-    runtime.createConstructorContext(undefined, "00".repeat(32)), ...replayArguments(checkpoint),
-  );
-  const state = new L9.ContractState();
-  state.data = new L9.ChargedState(L9.StateValue.decode(constructed.currentContractState.data.state.encode() as never));
-  for (const [name, key] of keys) {
-    const operation = new L9.ContractOperation();
-    operation.verifierKey = key.verifierKey;
-    state.setOperation(name, operation);
-  }
-  return state;
-}
+/** A keyed build as the pinned replay build `replayDeployState` deploys. */
+export const keyedBuild = ({ module, keys }: KeyedReplay): ReplayBuild =>
+  ({ contract: module as unknown as ReplayContract, verifierKeys: Object.fromEntries([...keys].map(([name, key]) => [name, key.verifierKey])) });
 
 /** The unproven ledger 9 transaction that deploys `state`, and the deployment it carries. */
 export function replayDeploy(networkId: string, state: L9.ContractState, ttl: Date): { tx: L9.UnprovenTransaction; deploy: L9.ContractDeploy } {

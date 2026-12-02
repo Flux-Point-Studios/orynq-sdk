@@ -3,7 +3,8 @@ import * as ledger from "@midnightntwrk/ledger-v8";
 import { verifyRollingHash } from "@fluxpointstudios/orynq-sdk-process-trace";
 import { describe, expect, it } from "vitest";
 import { loadUnit, prepareStatefulCheck } from "./harness.js";
-import { genesisCheckpoint, replayArguments } from "./replay.js";
+import { replayDeployState } from "../../src/conduct-replay.js";
+import { genesisCheckpoint, replayBuild } from "./replay.js";
 import { runCase, STEP_FIXTURE, stepOpeningOf, stepWitnessFunctions, worldOf } from "./steps.js";
 
 const compileUnit = "replay";
@@ -18,13 +19,9 @@ async function fixture(name: string, pin: "honest" | "wrong-root" | "wrong-manda
   if (pin === "wrong-root") roots[0] = new Uint8Array(32);
   const module = await loadUnit(compileUnit);
   const coin = ledger.sampleCoinPublicKey();
-  const contract = new module.Contract(stepWitnessFunctions(openings[0].witnesses));
-  const initial = (contract.initialState as (...args: unknown[]) => ReturnType<typeof contract.initialState>)(
-    runtime.createConstructorContext(undefined, coin), ...replayArguments(genesisCheckpoint(pin === "wrong-mandate" ? new Uint8Array(32) : openings[0].statement.atoms as Uint8Array, roots)),
-  );
-  const state = ledger.ContractState.deserialize(initial.currentContractState.serialize());
+  const state = replayDeployState(8, await replayBuild(), genesisCheckpoint(pin === "wrong-mandate" ? new Uint8Array(32) : openings[0].statement.atoms as Uint8Array, roots));
   const address = new ledger.ContractDeploy(state).address;
-  const context = runtime.createCircuitContext(address, coin, initial.currentContractState as never, undefined);
+  const context = runtime.createCircuitContext(address, coin, runtime.StateValue.decode(state.data.state.encode()), undefined);
   const apply = (opening: Opening, previous: unknown, override = {}) => {
     const circuit = new module.Contract(stepWitnessFunctions(opening.witnesses)).circuits[opening.circuit];
     const result = circuit(previous, { ...opening.statement, ...override });
