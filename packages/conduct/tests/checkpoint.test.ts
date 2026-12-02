@@ -46,6 +46,31 @@ describe("conduct checkpoint endorsement", () => {
     expect(verifyConductCheckpoint(checkpoint, trust, [one, one])).toBe(false);
     expect(verifyConductCheckpoint(checkpoint, trust, [one, signBy(2)])).toBe(false);
     expect(verifyConductCheckpoint(checkpoint, trust, [one, { ...two, signature: one.signature }])).toBe(false);
+    expect(verifyConductCheckpoint(checkpoint, trust, [one, { ...two, publicKey: two.publicKey.toUpperCase() }])).toBe(false);
+    expect(verifyConductCheckpoint(checkpoint, trust, [one, { ...two, signature: two.signature.toUpperCase() }])).toBe(false);
+    expect(verifyConductCheckpoint(checkpoint, trust, [one, null as never, "x" as never])).toBe(false);
+  });
+
+  it("counts distinct valid roster signatures, so no extra entry vetoes a quorum", () => {
+    const three = { publicKeys: keys.map(key => key.publicKey), threshold: 2 };
+    const [one, two] = [signBy(0, three), signBy(1, three)];
+    const elsewhere = { ...checkpoint, checkpointRoot: "77".repeat(32) };
+    const thirdElsewhere = { publicKey: keys[2]!.publicKey, signature: sign(null, conductCheckpointDigest(elsewhere, three), keys[2]!.privateKey).toString("hex") };
+    const outsider = fromSeed(4);
+    const extras: Record<string, ConductCheckpointSignature | null> = {
+      "a signature over another root": thirdElsewhere,
+      "a duplicate": one,
+      "a malformed signature": { publicKey: keys[2]!.publicKey, signature: "zz" },
+      "an off-roster key": { publicKey: outsider.publicKey, signature: sign(null, conductCheckpointDigest(checkpoint, three), outsider.privateKey).toString("hex") },
+      "a non-canonical key": { ...signBy(2, three), publicKey: keys[2]!.publicKey.toUpperCase() },
+      "a non-object": null,
+    };
+    for (const [label, extra] of Object.entries(extras)) {
+      expect(verifyConductCheckpoint(checkpoint, three, [one, two, extra as ConductCheckpointSignature]), `${label} after`).toBe(true);
+      expect(verifyConductCheckpoint(checkpoint, three, [extra as ConductCheckpointSignature, one, two]), `${label} before`).toBe(true);
+    }
+    expect(verifyConductCheckpoint(checkpoint, three, [one, two, signBy(2, three), signBy(2, three), one])).toBe(true);
+    expect(verifyConductCheckpoint(checkpoint, three, [thirdElsewhere, one, one, { ...two, signature: one.signature }])).toBe(false);
   });
 
   it("refuses rebindings of every context field and trust policy", () => {

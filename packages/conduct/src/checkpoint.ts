@@ -71,7 +71,25 @@ export function conductCheckpointDigest(checkpoint: ConductCheckpointV1, trust: 
   return new Uint8Array(createHash("sha256").update(body).digest());
 }
 
-/** Verifies endorsements for the expected context and roster supplied by the caller's trust policy. */
+// Whether `entry` is a strict Ed25519 signature over `digest` by a key of `roster`, named exactly as the roster names it.
+function signsDigest(digest: Uint8Array, roster: ReadonlySet<string>, entry: unknown): entry is ConductCheckpointSignature {
+  if (typeof entry !== "object" || entry === null) return false;
+  const { publicKey, signature } = entry as Record<string, unknown>;
+  if (typeof publicKey !== "string" || !roster.has(publicKey) || typeof signature !== "string" || !/^[0-9a-f]{128}$/.test(signature)) return false;
+  const bytes = hexToBytes(signature);
+  try {
+    requirePrimeOrderPoint(bytes.subarray(0, 32));
+  } catch (error) {
+    if (error instanceof Error) return false;
+    throw error;
+  }
+  return ed25519.verify(bytes, digest, hex(publicKey, 32), { zip215: false });
+}
+
+/**
+ * Verifies endorsements for the expected context and roster supplied by the caller's trust policy: at least `threshold`
+ * distinct roster keys sign the digest. Entries that are not such a signature count for nothing and veto nothing.
+ */
 export function verifyConductCheckpoint(
   expected: ConductCheckpointV1,
   trust: ConductCheckpointTrust,
@@ -79,17 +97,14 @@ export function verifyConductCheckpoint(
 ): boolean {
   try {
     const digest = conductCheckpointDigest(expected, trust);
-    if (!Array.isArray(endorsements) || endorsements.length < trust.threshold || endorsements.length > trust.publicKeys.length) return false;
+    if (!Array.isArray(endorsements)) return false;
     const roster = new Set(trust.publicKeys);
-    const seen = new Set<string>();
-    for (const { publicKey, signature } of endorsements) {
-      if (!roster.has(publicKey) || seen.has(publicKey)) return false;
-      const bytes = hex(signature, 64);
-      requirePrimeOrderPoint(bytes.subarray(0, 32));
-      if (!ed25519.verify(bytes, digest, hex(publicKey, 32), { zip215: false })) return false;
-      seen.add(publicKey);
+    const signers = new Set<string>();
+    for (const entry of endorsements) {
+      if (signers.size >= trust.threshold) break;
+      if (signsDigest(digest, roster, entry)) signers.add(entry.publicKey);
     }
-    return true;
+    return signers.size >= trust.threshold;
   } catch (error) {
     if (error instanceof Error) return false;
     throw error;
