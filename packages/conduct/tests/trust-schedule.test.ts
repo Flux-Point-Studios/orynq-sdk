@@ -40,20 +40,20 @@ const anchorAt = (c: ConductCheckpointV1) => ({ [c.mandateCommitment]: { height:
 describe("trust schedule: ordered epochs anchoring each continuing mandate's tip", () => {
   it("validates a schedule: non-empty, epoch 0 anchors nothing, no roster policy repeats, every anchor well formed", () => {
     const c = genesisOf(M);
-    const valid: ConductTrustSchedule = [{ trust: R0, anchors: {} }, { trust: R1, anchors: anchorAt(c) }];
+    const valid: ConductTrustSchedule = [{ trust: R0, anchors: {}, closed: [] }, { trust: R1, anchors: anchorAt(c), closed: [] }];
     expect(snapshotConductTrustSchedule(valid)).toEqual(valid);
     const root = conductCheckpointRoot(c);
     const invalid: Record<string, unknown> = {
       empty: [],
-      "epoch 0 anchors": [{ trust: R0, anchors: anchorAt(c) }],
-      "a repeated policy": [{ trust: R0, anchors: {} }, { trust: R1, anchors: {} }, { trust: R0, anchors: {} }],
+      "epoch 0 anchors": [{ trust: R0, anchors: anchorAt(c), closed: [] }],
+      "a repeated policy": [{ trust: R0, anchors: {}, closed: [] }, { trust: R1, anchors: {}, closed: [] }, { trust: R0, anchors: {}, closed: [] }],
       "a height-epoch entry": [{ fromHeight: 0n, trust: R0 }],
-      "an extra epoch field": [{ trust: R0, anchors: {}, fromHeight: 0n }],
-      "an uppercase anchor root": [{ trust: R0, anchors: {} }, { trust: R1, anchors: { [M]: { height: 0n, root: root.toUpperCase() } } }],
-      "a numeric anchor height": [{ trust: R0, anchors: {} }, { trust: R1, anchors: { [M]: { height: 0, root } } }],
-      "a malformed anchored mandate": [{ trust: R0, anchors: {} }, { trust: R1, anchors: { constructor: { height: 0n, root } } }],
-      "an extra anchor field": [{ trust: R0, anchors: {} }, { trust: R1, anchors: { [M]: { height: 0n, root, note: 1 } } }],
-      "an invalid policy": [{ trust: { ...R0, threshold: 1 }, anchors: {} }],
+      "an extra epoch field": [{ trust: R0, anchors: {}, closed: [], fromHeight: 0n }],
+      "an uppercase anchor root": [{ trust: R0, anchors: {}, closed: [] }, { trust: R1, anchors: { [M]: { height: 0n, root: root.toUpperCase() } }, closed: [] }],
+      "a numeric anchor height": [{ trust: R0, anchors: {}, closed: [] }, { trust: R1, anchors: { [M]: { height: 0, root } }, closed: [] }],
+      "a malformed anchored mandate": [{ trust: R0, anchors: {}, closed: [] }, { trust: R1, anchors: { constructor: { height: 0n, root } }, closed: [] }],
+      "an extra anchor field": [{ trust: R0, anchors: {}, closed: [] }, { trust: R1, anchors: { [M]: { height: 0n, root, note: 1 } }, closed: [] }],
+      "an invalid policy": [{ trust: { ...R0, threshold: 1 }, anchors: {}, closed: [] }],
     };
     for (const [label, schedule] of Object.entries(invalid)) {
       expect(() => snapshotConductTrustSchedule(schedule as ConductTrustSchedule), label).toThrow(TypeError);
@@ -66,7 +66,7 @@ describe("trust schedule: ordered epochs anchoring each continuing mandate's tip
     const forged = next(c0!, 0n);
     const c2 = next(forged);
     for (const anchors of [anchorAt(c0!), {}]) {
-      const schedule: ConductTrustSchedule = [{ trust: R0, anchors: {} }, { trust: R1, anchors }];
+      const schedule: ConductTrustSchedule = [{ trust: R0, anchors: {}, closed: [] }, { trust: R1, anchors, closed: [] }];
       expect(() => requireConductContinuation(c2, { checkpoint: forged, endorsements: quorum(forged, R0) }, schedule)).toThrow(/predecessor carries no quorum under the current trust epoch/);
       expect(verifyConductCheckpointChain(linked([c0!, forged, c2], [R0, R0, R1]), schedule)).toBe(false);
       expect(verifyConductCheckpointChain(linked([c0!, forged], [R0, R0]), schedule)).toBe(false);
@@ -74,7 +74,7 @@ describe("trust schedule: ordered epochs anchoring each continuing mandate's tip
   });
 
   it("E2: a mandate new since the rotation is live under the new roster alone", () => {
-    const schedule: ConductTrustSchedule = [{ trust: R0, anchors: {} }, { trust: R1, anchors: anchorAt(genesisOf(M)) }];
+    const schedule: ConductTrustSchedule = [{ trust: R0, anchors: {}, closed: [] }, { trust: R1, anchors: anchorAt(genesisOf(M)), closed: [] }];
     const chain = chainOf(OTHER, 3);
     expect(requireConductContinuation(chain[0]!, null, schedule)).toEqual(R1);
     expect(requireConductContinuation(chain[1]!, { checkpoint: chain[0]!, endorsements: quorum(chain[0]!, R1) }, schedule)).toEqual(R1);
@@ -85,7 +85,7 @@ describe("trust schedule: ordered epochs anchoring each continuing mandate's tip
 
   it("continues an anchored mandate under the new roster, from exactly the anchored tip", () => {
     const chain = chainOf(M, 4);
-    const schedule: ConductTrustSchedule = [{ trust: R0, anchors: {} }, { trust: R1, anchors: anchorAt(chain[1]!) }];
+    const schedule: ConductTrustSchedule = [{ trust: R0, anchors: {}, closed: [] }, { trust: R1, anchors: anchorAt(chain[1]!), closed: [] }];
     // The anchored tip is accepted by its root alone; later predecessors by a current quorum.
     expect(requireConductContinuation(chain[2]!, { checkpoint: chain[1]!, endorsements: [] }, schedule)).toEqual(R1);
     expect(requireConductContinuation(chain[3]!, { checkpoint: chain[2]!, endorsements: quorum(chain[2]!, R1) }, schedule)).toEqual(R1);
@@ -94,15 +94,14 @@ describe("trust schedule: ordered epochs anchoring each continuing mandate's tip
     // Short of the anchor the chain has not reached the current epoch.
     expect(verifyConductCheckpointChain(linked(chain.slice(0, 1), [R0]), schedule)).toBe(false);
     // At or below the anchored height the current epoch endorses nothing for this mandate, genesis included.
-    for (const [checkpoint, predecessor] of [[chain[1]!, chain[0]!], [chain[0]!, null]] as const) {
-      expect(() => requireConductContinuation(checkpoint, predecessor && { checkpoint: predecessor, endorsements: quorum(predecessor, R1) }, schedule))
-        .toThrow(/anchors this mandate at or above the checkpoint's height/);
-    }
+    expect(() => requireConductContinuation(chain[1]!, { checkpoint: chain[0]!, endorsements: quorum(chain[0]!, R1) }, schedule))
+      .toThrow(/anchors this mandate at or above the checkpoint's height/);
+    expect(() => requireConductContinuation(chain[0]!, null, schedule)).toThrow(/anchored at a trust rotation/);
   });
 
   it("refuses an unanchored pre-rotation mandate: it was closed at the rotation", () => {
     const chain = chainOf(M, 3);
-    const schedule: ConductTrustSchedule = [{ trust: R0, anchors: {} }, { trust: R1, anchors: anchorAt(genesisOf(OTHER)) }];
+    const schedule: ConductTrustSchedule = [{ trust: R0, anchors: {}, closed: [] }, { trust: R1, anchors: anchorAt(genesisOf(OTHER)), closed: [] }];
     expect(verifyConductCheckpointChain(linked(chain.slice(0, 2), [R0, R0]), schedule)).toBe(false);
     expect(verifyConductCheckpointChain(linked(chain, [R0, R0, R1]), schedule)).toBe(false);
     expect(() => requireConductContinuation(chain[2]!, { checkpoint: chain[1]!, endorsements: quorum(chain[1]!, R0) }, schedule)).toThrow(/predecessor carries no quorum/);
@@ -117,7 +116,7 @@ describe("trust schedule: ordered epochs anchoring each continuing mandate's tip
     const chain = chainOf(M, 3);
     const fork = chainOf(M, 2).map(c => ({ ...c, guardRunId: "fork" }));
     fork[1] = { ...fork[1]!, predecessorRoot: conductCheckpointRoot(fork[0]!) };
-    const schedule: ConductTrustSchedule = [{ trust: R0, anchors: {} }, { trust: R1, anchors: anchorAt(chain[1]!) }];
+    const schedule: ConductTrustSchedule = [{ trust: R0, anchors: {}, closed: [] }, { trust: R1, anchors: anchorAt(chain[1]!), closed: [] }];
     expect(verifyConductCheckpointChain(linked(fork, [R1, R1]), schedule)).toBe(false);
     expect(verifyConductCheckpointChain(linked(fork.slice(0, 1), [R1]), schedule)).toBe(false);
     // The anchored chain itself verifies.
@@ -127,11 +126,11 @@ describe("trust schedule: ordered epochs anchoring each continuing mandate's tip
   it("refuses a chain that diverges from its anchor: another root at the anchored height, or the anchor at another height", () => {
     const chain = chainOf(M, 4);
     const sibling = next(chain[0]!, 0n);
-    const wrongRoot: ConductTrustSchedule = [{ trust: R0, anchors: {} }, { trust: R1, anchors: { [M]: { height: 1n, root: conductCheckpointRoot(sibling) } } }];
+    const wrongRoot: ConductTrustSchedule = [{ trust: R0, anchors: {}, closed: [] }, { trust: R1, anchors: { [M]: { height: 1n, root: conductCheckpointRoot(sibling) } }, closed: [] }];
     expect(verifyConductCheckpointChain(linked(chain, [R0, R0, R1, R1]), wrongRoot)).toBe(false);
     expect(() => requireConductContinuation(chain[2]!, { checkpoint: chain[1]!, endorsements: quorum(chain[1]!, R1) }, wrongRoot)).toThrow(/not the current epoch's anchor/);
     // The anchor names chain[1]'s root but height 2.
-    const wrongHeight: ConductTrustSchedule = [{ trust: R0, anchors: {} }, { trust: R1, anchors: { [M]: { height: 2n, root: conductCheckpointRoot(chain[1]!) } } }];
+    const wrongHeight: ConductTrustSchedule = [{ trust: R0, anchors: {}, closed: [] }, { trust: R1, anchors: { [M]: { height: 2n, root: conductCheckpointRoot(chain[1]!) } }, closed: [] }];
     expect(verifyConductCheckpointChain(linked(chain, [R0, R0, R1, R1]), wrongHeight)).toBe(false);
     expect(verifyConductCheckpointChain(linked(chain, [R0, R0, R0, R1]), wrongHeight)).toBe(false);
     expect(() => requireConductContinuation(chain[2]!, { checkpoint: chain[1]!, endorsements: [] }, wrongHeight)).toThrow(/anchors this mandate at or above/);
@@ -139,7 +138,7 @@ describe("trust schedule: ordered epochs anchoring each continuing mandate's tip
 
   it("crosses two rotations in sequence through both anchors, and refuses a retired roster at any height after its epoch", () => {
     const chain = chainOf(M, 6);
-    const schedule: ConductTrustSchedule = [{ trust: R0, anchors: {} }, { trust: R1, anchors: anchorAt(chain[1]!) }, { trust: R2, anchors: anchorAt(chain[3]!) }];
+    const schedule: ConductTrustSchedule = [{ trust: R0, anchors: {}, closed: [] }, { trust: R1, anchors: anchorAt(chain[1]!), closed: [] }, { trust: R2, anchors: anchorAt(chain[3]!), closed: [] }];
     const honest = [R0, R0, R1, R1, R2, R2];
     expect(verifyConductCheckpointChain(linked(chain, honest), schedule)).toBe(true);
     expect(verifyConductCheckpointChain(linked(chain.slice(0, 4), honest), schedule)).toBe(true);
@@ -151,10 +150,10 @@ describe("trust schedule: ordered epochs anchoring each continuing mandate's tip
       }
     }
     // Both rotations anchored at one tip.
-    const atOnce: ConductTrustSchedule = [{ trust: R0, anchors: {} }, { trust: R1, anchors: anchorAt(chain[1]!) }, { trust: R2, anchors: anchorAt(chain[1]!) }];
+    const atOnce: ConductTrustSchedule = [{ trust: R0, anchors: {}, closed: [] }, { trust: R1, anchors: anchorAt(chain[1]!), closed: [] }, { trust: R2, anchors: anchorAt(chain[1]!), closed: [] }];
     expect(verifyConductCheckpointChain(linked(chain.slice(0, 3), [R0, R0, R2]), atOnce)).toBe(true);
     // A later epoch may not anchor below the earlier epoch's anchor.
-    const backwards: ConductTrustSchedule = [{ trust: R0, anchors: {} }, { trust: R1, anchors: anchorAt(chain[3]!) }, { trust: R2, anchors: anchorAt(chain[1]!) }];
+    const backwards: ConductTrustSchedule = [{ trust: R0, anchors: {}, closed: [] }, { trust: R1, anchors: anchorAt(chain[3]!), closed: [] }, { trust: R2, anchors: anchorAt(chain[1]!), closed: [] }];
     expect(verifyConductCheckpointChain(linked(chain, [R0, R0, R0, R0, R2, R2]), backwards)).toBe(false);
     // The endorser signs under the current epoch only: the middle epoch's roster is retired too.
     expect(() => requireConductContinuation(chain[5]!, { checkpoint: chain[4]!, endorsements: quorum(chain[4]!, R1) }, schedule)).toThrow(/predecessor carries no quorum/);
@@ -163,7 +162,7 @@ describe("trust schedule: ordered epochs anchoring each continuing mandate's tip
 
   it("P1: validates the schedule once per call, so verification is linear in links whatever the schedule's length", () => {
     const many: ConductTrustSchedule = Array.from({ length: 30 }, (_, e) => ({
-      trust: { publicKeys: Array.from({ length: 7 }, (_, i) => keyOf(10 + e + i).publicKey), threshold: 4 }, anchors: {},
+      trust: { publicKeys: Array.from({ length: 7 }, (_, i) => keyOf(10 + e + i).publicKey), threshold: 4 }, anchors: {}, closed: [],
     }));
     const last = many.at(-1)!.trust;
     const signers = [39, 40, 41, 42].map(keyOf);
@@ -173,8 +172,62 @@ describe("trust schedule: ordered epochs anchoring each continuing mandate's tip
       expect(verifyConductCheckpointChain(chain, schedule)).toBe(true);
       return performance.now() - start;
     };
-    const one = timed([{ trust: last, anchors: {} }]);
+    const one = timed([{ trust: last, anchors: {}, closed: [] }]);
     const thirty = timed(many);
     expect(thirty).toBeLessThan(3 * one + 500);
+  });
+
+  describe("closed mandates", () => {
+    const sortedPair = [M, OTHER].sort();
+    it("validates closed sets: sorted and distinct well-formed commitments, none in epoch 0, none anchored in the same epoch, never anchored again", () => {
+      const c = genesisOf(M);
+      const valid: ConductTrustSchedule = [{ trust: R0, anchors: {}, closed: [] }, { trust: R1, anchors: {}, closed: sortedPair }, { trust: R2, anchors: {}, closed: [] }];
+      expect(snapshotConductTrustSchedule(valid)).toEqual(valid);
+      const invalid: Record<string, unknown> = {
+        "epoch 0 closes": [{ trust: R0, anchors: {}, closed: [M] }],
+        "a missing closed set": [{ trust: R0, anchors: {} }],
+        unsorted: [{ trust: R0, anchors: {}, closed: [] }, { trust: R1, anchors: {}, closed: [...sortedPair].reverse() }],
+        "a duplicate": [{ trust: R0, anchors: {}, closed: [] }, { trust: R1, anchors: {}, closed: [M, M] }],
+        "a malformed commitment": [{ trust: R0, anchors: {}, closed: [] }, { trust: R1, anchors: {}, closed: ["AB".repeat(32)] }],
+        "anchored and closed in one epoch": [{ trust: R0, anchors: {}, closed: [] }, { trust: R1, anchors: anchorAt(c), closed: [M] }],
+        "resurrected by a later anchor": [{ trust: R0, anchors: {}, closed: [] }, { trust: R1, anchors: {}, closed: [M] }, { trust: R2, anchors: anchorAt(c), closed: [] }],
+        "resurrected two rotations later": [{ trust: R0, anchors: {}, closed: [] }, { trust: R1, anchors: {}, closed: [M] }, { trust: R2, anchors: {}, closed: [] },
+          { trust: rosterOf(1), anchors: anchorAt(c), closed: [] }],
+      };
+      for (const [label, schedule] of Object.entries(invalid)) {
+        expect(() => snapshotConductTrustSchedule(schedule as ConductTrustSchedule), label).toThrow(TypeError);
+        expect(verifyConductCheckpointChain(linked([c], [R0]), schedule as ConductTrustSchedule), label).toBe(false);
+      }
+    });
+
+    it("refuses a restarted genesis of a closed mandate at the endorser and in the chain, two rotations later too; an unrelated new mandate is live", () => {
+      const old = chainOf(M, 2);
+      const restart = chainOf(M, 2).map(c => ({ ...c, guardRunId: "restart" }));
+      restart[1] = { ...restart[1]!, predecessorRoot: conductCheckpointRoot(restart[0]!) };
+      const fresh = chainOf(OTHER, 2);
+      const once: ConductTrustSchedule = [{ trust: R0, anchors: {}, closed: [] }, { trust: R1, anchors: {}, closed: [M] }];
+      const twice: ConductTrustSchedule = [...once, { trust: R2, anchors: {}, closed: [] }];
+      for (const [schedule, current] of [[once, R1], [twice, R2]] as const) {
+        expect(() => requireConductContinuation(restart[0]!, null, schedule)).toThrow(/was closed at a trust rotation/);
+        expect(() => requireConductContinuation(restart[1]!, { checkpoint: restart[0]!, endorsements: quorum(restart[0]!, current) }, schedule)).toThrow(/was closed at a trust rotation/);
+        expect(verifyConductCheckpointChain(linked(restart, [current, current]), schedule)).toBe(false);
+        expect(verifyConductCheckpointChain(linked(restart.slice(0, 1), [current]), schedule)).toBe(false);
+        // The closed chain itself ends before the epoch that closed it.
+        expect(verifyConductCheckpointChain(linked(old, [R0, R0]), schedule)).toBe(false);
+        expect(requireConductContinuation(fresh[0]!, null, schedule)).toEqual(current);
+        expect(verifyConductCheckpointChain(linked(fresh, [current, current]), schedule)).toBe(true);
+      }
+    });
+
+    it("refuses a genesis for a mandate any epoch anchored, even when the current epoch omits it", () => {
+      const chain = chainOf(M, 2);
+      const fork = chainOf(M, 1).map(c => ({ ...c, guardRunId: "fork" }));
+      // Epoch 2 omits the mandate epoch 1 anchored: an incomplete rotation.
+      const omitted: ConductTrustSchedule = [{ trust: R0, anchors: {}, closed: [] }, { trust: R1, anchors: anchorAt(chain[1]!), closed: [] }, { trust: R2, anchors: {}, closed: [] }];
+      expect(() => requireConductContinuation(fork[0]!, null, omitted)).toThrow(/anchored at a trust rotation/);
+      expect(verifyConductCheckpointChain(linked(fork, [R2]), omitted)).toBe(false);
+      const anchored: ConductTrustSchedule = [{ trust: R0, anchors: {}, closed: [] }, { trust: R1, anchors: anchorAt(chain[1]!), closed: [] }];
+      expect(() => requireConductContinuation(fork[0]!, null, anchored)).toThrow(/anchor/);
+    });
   });
 });

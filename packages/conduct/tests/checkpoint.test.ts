@@ -206,7 +206,7 @@ describe("conduct checkpoint chain", () => {
     for (const [label, variant] of Object.entries(broken)) {
       const signed = quorum(variant);
       expect(verifyConductCheckpoint(variant, three, signed, checkpoint), label).toBe(false);
-      expect(verifyConductCheckpointChain([{ checkpoint, endorsements: quorum(checkpoint) }, { checkpoint: variant, endorsements: signed }], [{ trust: three, anchors: {} }]), label).toBe(false);
+      expect(verifyConductCheckpointChain([{ checkpoint, endorsements: quorum(checkpoint) }, { checkpoint: variant, endorsements: signed }], [{ trust: three, anchors: {}, closed: [] }]), label).toBe(false);
     }
   });
 
@@ -224,14 +224,14 @@ describe("conduct checkpoint chain", () => {
 
   it("verifies a chain from the genesis and only where every link carries a quorum", () => {
     const links = [{ checkpoint, endorsements: quorum(checkpoint) }, { checkpoint: second, endorsements: quorum(second) }];
-    expect(verifyConductCheckpointChain(links, [{ trust: three, anchors: {} }])).toBe(true);
+    expect(verifyConductCheckpointChain(links, [{ trust: three, anchors: {}, closed: [] }])).toBe(true);
     expect(verifyConductCheckpoint(second, three, quorum(second), checkpoint)).toBe(true);
-    expect(verifyConductCheckpointChain(links.slice(0, 1), [{ trust: three, anchors: {} }])).toBe(true);
-    expect(verifyConductCheckpointChain([], [{ trust: three, anchors: {} }])).toBe(false);
-    expect(verifyConductCheckpointChain(links.slice(1), [{ trust: three, anchors: {} }])).toBe(false);
-    expect(verifyConductCheckpointChain([links[0]!, { checkpoint: second, endorsements: quorum(second).slice(1) }], [{ trust: three, anchors: {} }])).toBe(false);
-    expect(verifyConductCheckpointChain([{ checkpoint, endorsements: [signBy(0, three)] }, links[1]!], [{ trust: three, anchors: {} }])).toBe(false);
-    expect(verifyConductCheckpointChain([links[1]!, links[0]!], [{ trust: three, anchors: {} }])).toBe(false);
+    expect(verifyConductCheckpointChain(links.slice(0, 1), [{ trust: three, anchors: {}, closed: [] }])).toBe(true);
+    expect(verifyConductCheckpointChain([], [{ trust: three, anchors: {}, closed: [] }])).toBe(false);
+    expect(verifyConductCheckpointChain(links.slice(1), [{ trust: three, anchors: {}, closed: [] }])).toBe(false);
+    expect(verifyConductCheckpointChain([links[0]!, { checkpoint: second, endorsements: quorum(second).slice(1) }], [{ trust: three, anchors: {}, closed: [] }])).toBe(false);
+    expect(verifyConductCheckpointChain([{ checkpoint, endorsements: [signBy(0, three)] }, links[1]!], [{ trust: three, anchors: {}, closed: [] }])).toBe(false);
+    expect(verifyConductCheckpointChain([links[1]!, links[0]!], [{ trust: three, anchors: {}, closed: [] }])).toBe(false);
   });
 });
 

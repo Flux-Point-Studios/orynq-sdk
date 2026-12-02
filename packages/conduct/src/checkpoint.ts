@@ -59,15 +59,20 @@ export interface ConductTrustAnchor {
 }
 
 /**
- * One roster's era: its quorum policy, and for each mandate that continues from the epoch before, keyed by mandate
- * commitment, the tip it continues from. Epoch 0 anchors nothing.
+ * One roster's era: its quorum policy; for each mandate that continues from the epoch before, keyed by mandate
+ * commitment, the tip it continues from; and the sorted commitments of the mandates the rotation closed. Epoch 0
+ * anchors and closes nothing.
  */
 export interface ConductTrustEpoch {
   readonly trust: ConductCheckpointTrust;
   readonly anchors: Readonly<Record<string, ConductTrustAnchor>>;
+  readonly closed: readonly string[];
 }
 
-/** Trust epochs in rotation order, epoch 0 first; the last is the current one. No quorum policy appears twice. */
+/**
+ * Trust epochs in rotation order, epoch 0 first; the last is the current one. No quorum policy appears twice, and a
+ * closed mandate is never anchored again.
+ */
 export type ConductTrustSchedule = readonly ConductTrustEpoch[];
 
 export const CONDUCT_CHAIN_GENESIS_ROOT = "00".repeat(32);
@@ -157,17 +162,35 @@ function snapshotAnchors(source: unknown): Readonly<Record<string, ConductTrustA
   return Object.freeze(anchors);
 }
 
+function snapshotClosed(source: unknown): readonly string[] {
+  const closed = snapshotList(source, "Invalid closed mandates");
+  for (const [index, mandate] of closed.entries()) {
+    hex(mandate, 32);
+    if (index > 0 && (mandate as string) <= (closed[index - 1] as string)) throw new TypeError("Closed mandates are sorted and distinct");
+  }
+  return closed as readonly string[];
+}
+
 /**
- * A frozen plain copy of a trust schedule: at least one epoch, each with a valid policy no other epoch has and well
- * formed anchors, epoch 0 with none.
+ * A frozen plain copy of a trust schedule: at least one epoch, each with a valid policy no other epoch has, well formed
+ * anchors and a sorted set of closed mandates, none anchored in the same epoch or any later one; epoch 0 anchors and
+ * closes nothing.
  */
 export function snapshotConductTrustSchedule(source: ConductTrustSchedule): ConductTrustSchedule {
   const epochs = snapshotList(source, "Invalid trust schedule").map(entry => {
-    const epoch = snapshotRecord(entry, ["trust", "anchors"], "Invalid trust epoch");
-    return Object.freeze({ trust: snapshotConductTrust(epoch.trust as ConductCheckpointTrust), anchors: snapshotAnchors(epoch.anchors) });
+    const epoch = snapshotRecord(entry, ["trust", "anchors", "closed"], "Invalid trust epoch");
+    return Object.freeze({ trust: snapshotConductTrust(epoch.trust as ConductCheckpointTrust), anchors: snapshotAnchors(epoch.anchors), closed: snapshotClosed(epoch.closed) });
   });
-  if (epochs.length === 0 || Object.keys(epochs[0]!.anchors).length !== 0) throw new TypeError("A trust schedule starts with an epoch that anchors nothing");
+  const first = epochs[0];
+  if (first === undefined || Object.keys(first.anchors).length !== 0 || first.closed.length !== 0) {
+    throw new TypeError("A trust schedule starts with an epoch that anchors and closes nothing");
+  }
   if (new Set(epochs.map(epoch => trustDigestOf(epoch.trust))).size !== epochs.length) throw new TypeError("A quorum policy appears in two trust epochs");
+  const closedSoFar = new Set<string>();
+  for (const epoch of epochs) {
+    for (const mandate of epoch.closed) closedSoFar.add(mandate);
+    if (Object.keys(epoch.anchors).some(mandate => closedSoFar.has(mandate))) throw new TypeError("A trust epoch anchors a closed mandate");
+  }
   return Object.freeze(epochs);
 }
 
@@ -257,6 +280,8 @@ const hasQuorum = (link: ConductCheckpointLink, trust: ConductCheckpointTrust): 
 const anchorOf = (epoch: ConductTrustEpoch | undefined, mandate: string): ConductTrustAnchor | undefined =>
   epoch !== undefined && Object.hasOwn(epoch.anchors, mandate) ? epoch.anchors[mandate] : undefined;
 
+const closedIn = (epochs: ConductTrustSchedule, mandate: string): boolean => epochs.some(epoch => epoch.closed.includes(mandate));
+
 const trustDigestOf = (trust: ConductCheckpointTrust): string => createHash("sha256").update(cborEncode([TRUST_DOMAIN, ...trustBody(trust)])).digest("hex");
 
 /**
@@ -286,8 +311,8 @@ export function conductTrustDigest(trust: ConductCheckpointTrust): string {
  * follows `predecessor` (null at height 0) and the current epoch admits that predecessor. When the current epoch anchors
  * the checkpoint's mandate, it admits only the anchored tip itself, by height and root, or a later checkpoint carrying
  * a quorum under the current policy, and nothing at or below the anchored height. When it does not, it admits a
- * genesis, or a predecessor carrying a quorum under the current policy. A retired roster's quorum admits nothing: a
- * mandate a rotation did not anchor is closed.
+ * genesis, or a predecessor carrying a quorum under the current policy. A retired roster's quorum admits nothing. It
+ * admits nothing for a mandate any epoch closed, and no genesis for a mandate any epoch anchored.
  */
 export function requireConductContinuation(
   checkpoint: ConductCheckpointV1,
@@ -299,6 +324,10 @@ export function requireConductContinuation(
   const body = snapshotConductCheckpoint(checkpoint);
   const previous = predecessor === null ? null : linkOf(predecessor, entryBound(epochs));
   if (!followsOf(body, previous?.checkpoint ?? null)) throw new Error("The checkpoint does not follow its predecessor");
+  if (closedIn(epochs, body.mandateCommitment)) throw new Error("The checkpoint's mandate was closed at a trust rotation");
+  if (previous === null && epochs.some(epoch => anchorOf(epoch, body.mandateCommitment) !== undefined)) {
+    throw new Error("The checkpoint's mandate was anchored at a trust rotation, so it has a genesis already");
+  }
   const anchor = anchorOf(current, body.mandateCommitment);
   if (anchor !== undefined && body.height <= anchor.height) {
     throw new Error("The current trust epoch anchors this mandate at or above the checkpoint's height");
@@ -393,7 +422,8 @@ export function verifyConductCheckpoint(
  * epoch that does not anchor the mandate and under whose policy the genesis carries a quorum. Every link follows the
  * one before it and carries a quorum under the chain's epoch at that point; the chain passes from epoch k into k + 1
  * only at the link at epoch k + 1's anchor for the mandate, which must have exactly the anchored root, and is refused
- * when epoch k + 1 does not anchor the mandate. It is accepted only when its last link is in the current epoch.
+ * when epoch k + 1 does not anchor the mandate. It is accepted only when its last link is in the current epoch. A chain
+ * of a mandate any epoch closed, or one starting after an epoch that anchored its mandate, is refused.
  */
 export function verifyConductCheckpointChain(links: readonly ConductCheckpointLink[], schedule: ConductTrustSchedule): boolean {
   try {
@@ -403,8 +433,9 @@ export function verifyConductCheckpointChain(links: readonly ConductCheckpointLi
     const genesis = chain[0];
     if (genesis === undefined || !followsOf(genesis.checkpoint, null)) return false;
     const mandate = genesis.checkpoint.mandateCommitment;
+    if (closedIn(epochs, mandate)) return false;
     let epoch = epochs.findIndex(candidate => anchorOf(candidate, mandate) === undefined && hasQuorum(genesis, candidate.trust));
-    if (epoch < 0) return false;
+    if (epoch < 0 || epochs.slice(0, epoch).some(earlier => anchorOf(earlier, mandate) !== undefined)) return false;
     let previous: ConductCheckpointV1 | null = null;
     for (const link of chain) {
       const { checkpoint } = link;

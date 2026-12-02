@@ -15,7 +15,7 @@ const keyOf = (seed: number) => {
 };
 const keys = [1, 2, 3, 4].map(keyOf);
 const trust: ConductCheckpointTrust = { publicKeys: keys.slice(0, 3).map(k => k.publicKey), threshold: 2 };
-const schedule: ConductTrustSchedule = [{ trust, anchors: {} }];
+const schedule: ConductTrustSchedule = [{ trust, anchors: {}, closed: [] }];
 const checkpoint: ConductCheckpointV1 = {
   network: "preprod", contractAddress: "11".repeat(32), provider: "vm-test", guardRunId: "run-1",
   mandateCommitment: "22".repeat(32), height: 0n, predecessorRoot: CONDUCT_CHAIN_GENESIS_ROOT, start: CONDUCT_GENESIS_CURSOR,

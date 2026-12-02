@@ -443,7 +443,7 @@ describe("an endorser signs a replay checkpoint only when the deployment's initi
     d1.js(b);
     const c1 = checkpointOf(d1, 1n, conductCheckpointRoot(pred), pred.end);
     // G2: each endorser's schedule has a threshold that answers 2, then 0.
-    for (const e of ROSTER.map(key => endorsersFor(world.mandate, [{ trust: twoFaced(TRUST, "threshold", [2, 0]), anchors: {} }], [key])[0]!)) {
+    for (const e of ROSTER.map(key => endorsersFor(world.mandate, [{ trust: twoFaced(TRUST, "threshold", [2, 0]), anchors: {}, closed: [] }], [key])[0]!)) {
       await expect(endorse(build, e, c1, evidence(d1, { checkpoint: pred, endorsements: [] }))).rejects.toThrow(/predecessor carries no quorum/);
       expect(e.claims).toBe(0);
     }
@@ -479,7 +479,8 @@ describe("an endorser signs a replay checkpoint only when the deployment's initi
   describe("a roster rotation: the endorser signs under the current epoch only, continuing a mandate only from its anchor or a current quorum", () => {
     const NEW = [4, 5, 6].map(keyOf);
     const R1 = { publicKeys: NEW.map(k => k.publicKey), threshold: 2 };
-    const rotation = (anchors: ConductTrustSchedule[number]["anchors"]): ConductTrustSchedule => [{ trust: TRUST, anchors: {} }, { trust: R1, anchors }];
+    const rotation = (anchors: ConductTrustSchedule[number]["anchors"], closed: readonly string[] = []): ConductTrustSchedule =>
+      [{ trust: TRUST, anchors: {}, closed: [] }, { trust: R1, anchors, closed }];
     const anchorAt = (c: ConductCheckpointV1) => ({ [c.mandateCommitment]: { height: c.height, root: conductCheckpointRoot(c) } });
     const retiredSign = (i: number, c: ConductCheckpointV1) => ({ publicKey: ROSTER[i]!.publicKey, signature: sign(null, conductCheckpointDigest(c, TRUST), ROSTER[i]!.privateKey).toString("hex") });
     // The genesis of `a` endorsed by the outgoing roster, under the one-epoch schedule before the rotation.
@@ -521,6 +522,22 @@ describe("an endorser signs a replay checkpoint only when the deployment's initi
       const current = endorsersFor(world.mandate, schedule, NEW);
       const link = { checkpoint: c, endorsements: await Promise.all(current.slice(0, 2).map(e => endorse(build, e, c, evidence(d)))) };
       expect(verifyConductCheckpointChain([link], schedule)).toBe(true);
+    });
+
+    it("refuses, before any claim, a restarted genesis of a mandate the rotation closed; an unrelated mandate stays live", async () => {
+      const [o0] = (await runCase(cumulative, 0)).map(e => stepOpeningOf(e, world)) as [StepOpening];
+      const d = await deployReplay(genesisCheckpoint(atomsOf(o0), [rootOf(o0)]));
+      d.js(o0);
+      const c = checkpointOf(d, 0n, CONDUCT_CHAIN_GENESIS_ROOT, CONDUCT_GENESIS_CURSOR);
+      const closing = rotation({}, [c.mandateCommitment]);
+      for (const e of endorsersFor(world.mandate, closing, NEW)) {
+        await expect(endorse(build, e, c, evidence(d))).rejects.toThrow(/was closed at a trust rotation/);
+        expect(e.claims).toBe(0);
+      }
+      const unrelated = endorsersFor(world.mandate, rotation({}, ["ab".repeat(32)]), NEW);
+      const link = { checkpoint: c, endorsements: await Promise.all(unrelated.slice(0, 2).map(e => endorse(build, e, c, evidence(d)))) };
+      expect(verifyConductCheckpointChain([link], closing)).toBe(false);
+      expect(verifyConductCheckpointChain([link], rotation({}, ["ab".repeat(32)]))).toBe(true);
     });
 
     it("continues an anchored mandate under the new roster from exactly the anchored tip; a retired key and a wrong anchor are refused", async () => {
