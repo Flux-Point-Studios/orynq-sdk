@@ -7,7 +7,7 @@ import { join } from "node:path";
 import * as L9 from "@midnightntwrk/ledger-v9";
 import { verifyFinality } from "../grandpa.js";
 import { toHex } from "../scale.js";
-import { blockfrostEndpoints, contractStateOnNode, finalityRpc, midnightSource, sourceEndpoints } from "../source.js";
+import { blockfrostEndpoints, contractStateOnNode, finalityRpc, midnightSource, oneamEndpoints, sourceEndpoints } from "../source.js";
 import { syntheticChain } from "./grandpa-chain.js";
 import { ledgerNode, type NodeVersion } from "./ledger-node.js";
 
@@ -291,6 +291,64 @@ describe("blockfrostEndpoints", () => {
     }
     expect(message).toMatch(/open\.project_id can be read or written by group or others/);
     expect(message).not.toContain(TOKEN.slice(4, 20));
+  });
+});
+
+describe("oneamEndpoints", () => {
+  const dir = mkdtempSync(join(tmpdir(), "orynq-oneam-"));
+  afterAll(() => rmSync(dir, { recursive: true, force: true }));
+  const SESSION = "0f4c2a9e-5b1d-4c3e-9a7f-2d6b8e1c0a53";
+  const sessionFile = (name: string, value: unknown, mode = 0o600) => {
+    const file = join(dir, name);
+    writeFileSync(file, typeof value === "string" ? value : JSON.stringify(value), { mode });
+    chmodSync(file, mode);
+    return file;
+  };
+
+  it("reads a typed session from an owner-only file and names 1AM's hosts for the network", () => {
+    const file = sessionFile("preprod.json", { format: "orynq-oneam-read-session/v1", token: SESSION });
+    expect(oneamEndpoints("preprod", file)).toEqual({
+      operator: "1am",
+      indexer: "https://api-preprod.1am.xyz/api/v4/graphql",
+      indexerWs: "wss://api-preprod.1am.xyz/api/v4/graphql/ws",
+      node: "https://api-preprod.1am.xyz/rpc/midnight",
+      headers: { "X-Session-Token": SESSION },
+    });
+    expect(oneamEndpoints("mainnet", file).node).toBe("https://api.1am.xyz/rpc/midnight");
+  });
+
+  it("refuses anything but a typed session, without echoing it", () => {
+    const cases: Record<string, unknown> = {
+      "bare.session": SESSION,
+      "format.json": { format: "orynq-oneam-read-session/v2", token: SESSION },
+      "extra.json": { format: "orynq-oneam-read-session/v1", token: SESSION, address: "mn_addr_preprod1" },
+      "token.json": { format: "orynq-oneam-read-session/v1", token: `${SESSION} ` },
+      "mnemonic.json": { format: "orynq-oneam-read-session/v1", token: "abandon ability able about above absent absorb abstract" },
+    };
+    for (const [name, value] of Object.entries(cases)) {
+      const file = sessionFile(name, value);
+      let message = "";
+      try { oneamEndpoints("preprod", file); } catch (e) { message = (e as Error).message; }
+      expect(message).toBe(`${file} does not hold a 1AM session: {"format":"orynq-oneam-read-session/v1","token":"<uuid>"}`);
+      expect(message).not.toContain(SESSION.slice(9, 23));
+    }
+  });
+
+  it("refuses a session file group or others can read", () => {
+    const file = sessionFile("open.json", { format: "orynq-oneam-read-session/v1", token: SESSION }, 0o640);
+    expect(() => oneamEndpoints("preprod", file)).toThrow(/open\.json can be read or written by group or others/);
+  });
+
+  it("sends the session only as its header, and redacts it from every error", async () => {
+    const file = sessionFile("live.json", { format: "orynq-oneam-read-session/v1", token: SESSION });
+    const e = { ...oneamEndpoints("preprod", file), indexer: `${base}/api/v4/graphql`, node: `${base}/rpc/midnight` };
+    seen.length = 0;
+    handler = () => ({ status: 401, text: `bad session ${SESSION}` });
+    const s = midnightSource(e);
+    const message = await s.node.call("system_chain").then(() => "", (error: Error) => error.message);
+    expect(message).toBe("1am node: HTTP 401: <redacted>");
+    expect(seen[0]!.url).toBe("/rpc/midnight");
+    expect(seen[0]!.headers["x-session-token"]).toBe(SESSION);
   });
 });
 
