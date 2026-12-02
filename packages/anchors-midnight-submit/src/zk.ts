@@ -11,12 +11,14 @@ import { REGISTRY_CIRCUITS, compiledContractFile } from "@fluxpointstudios/orynq
 import type { Prover, UnboundTransaction, UnprovenTransaction } from "./submission.js";
 
 // What tools/compactc/install.sh puts in a ZK directory: the parameters for k=13 (anchor, and the
-// DUST spend that pays every fee) and k=14 (anchor_hiding), and each ledger's DUST spend circuit,
+// DUST spend that pays every fee), k=14 (anchor_hiding) and k=17 (the conduct replay circuits),
+// and each ledger's DUST spend circuit,
 // ledger 8's as circuit generation 9 and ledger 9's as generation 10, pinned as midnight-ledger
 // ledger-8.1.3 and ledger-9.1.0.0 pin them.
 export const ZK_PINS = {
   bls_midnight_2p13: "d3324910969c4cc54143b8045b649e5c3a4bd5fb7b8f85fe1b770f640ce1c803",
   bls_midnight_2p14: "fc253016885ec830e97808c9ec920bb5cab5c21af590380a6cb5eb0538e2b244",
+  bls_midnight_2p17: "4a9ef6c7c0619aab74eede44b13e753e3ba54508a02dd3b7106a949aabb73b74",
   "dust/9/spend.prover": "996602da7ca386284e656c78ea03e55bffdba29475e6a67965c50de05e13efc2",
   "dust/9/spend.verifier": "3f1569ebcab0655c5c145b28947c74edc4e3f5c6b276e4404b661cf0905b49d3",
   "dust/9/spend.bzkir": "904181287e75b0fb596ba5fcc116c882ee5d28e3115304c93ebd913722ce5841",
@@ -26,13 +28,18 @@ export const ZK_PINS = {
 } as const;
 
 const DUST_GENERATION = { 8: 9, 9: 10 } as const;
-type Material = NonNullable<Awaited<ReturnType<KeyMaterialProvider["lookupKey"]>>>;
+export type Material = NonNullable<Awaited<ReturnType<KeyMaterialProvider["lookupKey"]>>>;
+const PINNED_K = [13, 14, 17] as const;
 
-// Key material for the circuits a registry operator proves under `ledger`, read only from the
-// committed contract build and from `zkDir`, each file checked against its pin. Nothing is
-// fetched, so no witness or key location leaves the process; shielded-token circuits have no
-// material, since an anchor and its fee move no shielded tokens.
-export function keyMaterial(zkDir: string, ledger: 8 | 9): KeyMaterialProvider {
+// Key material for the circuits an operator proves under `ledger`, read only from the committed
+// registry build, from `zkDir`, each file checked against its pin, and from `circuits`, the
+// caller's own contract's key material by circuit name. Nothing is fetched, so no witness or key
+// location leaves the process; shielded-token circuits have no material, since an anchor and its
+// fee move no shielded tokens.
+export function keyMaterial(zkDir: string, ledger: 8 | 9, circuits: ReadonlyMap<string, Material> = new Map()): KeyMaterialProvider {
+  for (const name of circuits.keys()) {
+    if ((REGISTRY_CIRCUITS as readonly string[]).includes(name) || name.startsWith("midnight/")) throw new Error(`a contract circuit cannot be named ${name}`);
+  }
   const cache = new Map<string, Uint8Array>();
   const pinned = (name: keyof typeof ZK_PINS) => {
     let bytes = cache.get(name);
@@ -57,11 +64,11 @@ export function keyMaterial(zkDir: string, ledger: 8 | 9): KeyMaterialProvider {
       if (location === "midnight/dust/spend") {
         return { proverKey: pinned(`${dust}.prover`), verifierKey: pinned(`${dust}.verifier`), ir: pinned(`${dust}.bzkir`) };
       }
-      return undefined;
+      return circuits.get(location);
     },
     async getParams(k: number) {
-      if (k !== 13 && k !== 14) throw new Error(`no pinned parameters for k=${k}`);
-      return pinned(`bls_midnight_2p${k}`);
+      if (!(PINNED_K as readonly number[]).includes(k)) throw new Error(`no pinned parameters for k=${k}`);
+      return pinned(`bls_midnight_2p${k as (typeof PINNED_K)[number]}`);
     },
   };
 }
@@ -72,10 +79,11 @@ export function provingBackends(zkDir: string): ProvingBackends {
   return { v8: { kind: "wasm", keyMaterialProvider: keyMaterial(zkDir, 8) }, v9: { kind: "wasm", keyMaterialProvider: keyMaterial(zkDir, 9) } };
 }
 
-// Proves a transaction of either ledger with that ledger's prover and key material.
-export function provingService(zkDir: string): Prover {
-  const v8 = makeV8WasmProvingServiceEffect({ keyMaterialProvider: keyMaterial(zkDir, 8) });
-  const v9 = makeV9WasmProvingServiceEffect({ keyMaterialProvider: keyMaterial(zkDir, 9) });
+// Proves a transaction of either ledger with that ledger's prover and key material, `circuits`
+// adding the caller's own contract's.
+export function provingService(zkDir: string, circuits?: ReadonlyMap<string, Material>): Prover {
+  const v8 = makeV8WasmProvingServiceEffect({ keyMaterialProvider: keyMaterial(zkDir, 8, circuits) });
+  const v9 = makeV9WasmProvingServiceEffect({ keyMaterialProvider: keyMaterial(zkDir, 9, circuits) });
   return {
     prove: (tx: UnprovenTransaction): Promise<UnboundTransaction> => Effect.runPromise<UnboundTransaction, unknown>(tx instanceof L9.Transaction ? v9.prove(tx) : v8.prove(tx as L8.UnprovenTransaction)),
   };

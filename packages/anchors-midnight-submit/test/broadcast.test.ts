@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { midnightExtrinsic, midnightTransactionIn, type MidnightSource } from "@fluxpointstudios/orynq-sdk-anchors-midnight";
-import { broadcast, nodeRefusal } from "../src/broadcast.js";
+import { broadcast, nodeRefusal, validateOnNode } from "../src/broadcast.js";
 
 const hex = (b: Uint8Array) => Buffer.from(b).toString("hex");
 
@@ -73,5 +73,32 @@ describe("nodeRefusal", () => {
       expect(nodeRefusal(new Error(message)), message).toBeNull();
     }
     expect(nodeRefusal('midnight node: author_submitExtrinsic failed: {"code":1010,"message":"Invalid Transaction"}')).toBeNull();
+  });
+});
+
+describe("validateOnNode: the node's own transaction-pool check, without submitting", () => {
+  const best = `0x${"ab".repeat(32)}`;
+  const answering = (result: string) => node((method) => (method === "chain_getBlockHash" ? best : result));
+
+  it("asks the runtime to validate the exact extrinsic as an external transaction at the best block, and sends nothing", async () => {
+    const { source, calls } = answering("0x00" + "00".repeat(40));
+    expect(await validateOnNode(source, tx)).toEqual({ valid: true, at: best.slice(2) });
+    expect(calls).toEqual([
+      { method: "chain_getBlockHash", params: [] },
+      { method: "state_call", params: ["TaggedTransactionQueue_validate_transaction", `0x02${hex(midnightExtrinsic(tx))}${"ab".repeat(32)}`, best] },
+    ]);
+  });
+
+  it("reports the runtime's refusal: an invalid transaction with its kind and custom code, or an unknown validity", async () => {
+    expect(await validateOnNode(answering("0x010007a6").source, tx)).toEqual({ valid: false, at: best.slice(2), refusal: "invalid", kind: 7, custom: 166 });
+    expect(await validateOnNode(answering("0x010004").source, tx)).toEqual({ valid: false, at: best.slice(2), refusal: "invalid", kind: 4 });
+    expect(await validateOnNode(answering("0x010101").source, tx)).toEqual({ valid: false, at: best.slice(2), refusal: "unknown", kind: 1 });
+  });
+
+  it("refuses an answer it cannot read rather than calling it valid", async () => {
+    for (const answer of ["0x", "0x02", "0x0100", "0x0102", "nothex", 7]) {
+      await expect(validateOnNode(node((method) => (method === "chain_getBlockHash" ? best : answer)).source, tx)).rejects.toThrow("the node's validity answer is malformed");
+    }
+    await expect(validateOnNode(node(() => "0x1234").source, tx)).rejects.toThrow("the node named no best block");
   });
 });

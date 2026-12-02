@@ -22,7 +22,7 @@ describe("the key material an operator proves with", () => {
   it("pins exactly what the installer pins", () => {
     const installer = readFileSync(new URL("../../../tools/compactc/compactc.sha256", import.meta.url), "utf8");
     for (const [name, digest] of Object.entries(ZK_PINS)) expect(installer).toContain(`${digest}  ${name}`);
-    expect(Object.keys(ZK_PINS).sort()).toEqual(["bls_midnight_2p13", "bls_midnight_2p14", "dust/10/spend.bzkir", "dust/10/spend.prover", "dust/10/spend.verifier", "dust/9/spend.bzkir", "dust/9/spend.prover", "dust/9/spend.verifier"]);
+    expect(Object.keys(ZK_PINS).sort()).toEqual(["bls_midnight_2p13", "bls_midnight_2p14", "bls_midnight_2p17", "dust/10/spend.bzkir", "dust/10/spend.prover", "dust/10/spend.verifier", "dust/9/spend.bzkir", "dust/9/spend.prover", "dust/9/spend.verifier"]);
   });
 
   // wallet-sdk-prover-client 2.0.0 checks the DUST spend files it reads against the hashes each
@@ -56,7 +56,7 @@ describe("the key material an operator proves with", () => {
     }
   });
 
-  it.each([[8, 9], [9, 10]] as const)("serves ledger %i's DUST spend circuit, generation %i, and the k=13/14 parameters only as pinned", async (ledger, generation) => {
+  it.each([[8, 9], [9, 10]] as const)("serves ledger %i's DUST spend circuit, generation %i, and the k=13/14/17 parameters only as pinned", async (ledger, generation) => {
     const provider = keyMaterial(zkDir, ledger);
     const dust = await provider.lookupKey("midnight/dust/spend");
     expect(sha256(dust!.proverKey)).toBe(ZK_PINS[`dust/${generation}/spend.prover`]);
@@ -64,7 +64,20 @@ describe("the key material an operator proves with", () => {
     expect(sha256(dust!.ir)).toBe(ZK_PINS[`dust/${generation}/spend.bzkir`]);
     expect(sha256(await provider.getParams(13))).toBe(ZK_PINS.bls_midnight_2p13);
     expect(sha256(await provider.getParams(14))).toBe(ZK_PINS.bls_midnight_2p14);
-    await expect(provider.getParams(15)).rejects.toThrow(/no pinned parameters for k=15/);
+    expect(sha256(await provider.getParams(17))).toBe(ZK_PINS.bls_midnight_2p17);
+    for (const k of [15, 16, 18]) await expect(provider.getParams(k)).rejects.toThrow(`no pinned parameters for k=${k}`);
+  });
+
+  it("serves another contract's circuits beside the registry's and the DUST spend, and refuses names that would shadow them", async () => {
+    const own = { proverKey: new Uint8Array([1]), verifierKey: new Uint8Array([2]), ir: new Uint8Array([3]) };
+    const provider = keyMaterial(zkDir, 9, new Map([["st_pa", own]]));
+    expect(await provider.lookupKey("st_pa")).toEqual(own);
+    expect(sha256((await provider.lookupKey("anchor"))!.verifierKey)).toBe(sha256(compiledContractFile("keys/anchor.verifier")));
+    expect(sha256((await provider.lookupKey("midnight/dust/spend"))!.verifierKey)).toBe(ZK_PINS["dust/10/spend.verifier"]);
+    expect(await provider.lookupKey("st_ea")).toBeUndefined();
+    for (const name of ["anchor", "anchor_hiding", "midnight/dust/spend", "midnight/zswap/spend"]) {
+      expect(() => keyMaterial(zkDir, 9, new Map([[name, own]]))).toThrow(`a contract circuit cannot be named ${name}`);
+    }
   });
 
   it("has nothing for shielded-token circuits, which an anchor never spends", async () => {

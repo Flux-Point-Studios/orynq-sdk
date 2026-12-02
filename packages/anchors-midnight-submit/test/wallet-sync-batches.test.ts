@@ -39,6 +39,32 @@ describe("the wallet's sync", () => {
   });
 });
 
+describe("the wallet's DUST sync by projections", () => {
+  // The dust sub-wallet's class: what it was configured with, and what it restores a saved state through.
+  const dustClass = (facade: { dust: object }) => facade.dust.constructor as unknown as { configuration: Record<string, unknown>; startWithSecretKey?: unknown; variantWrittenBy?: unknown };
+
+  it("runs the ledger 9 variant alone, never asking the chain's first block for a ledger to start at, and reads its own saved state back", async () => {
+    const init = vi.spyOn(WalletFacade, "init");
+    const mnemonicFile = join(dir, "projections.mnemonic");
+    createWalletMnemonicFile(mnemonicFile);
+    const events = await openWallet({ network: "preprod", mnemonicFile, endpoints: OFFLINE, source: liveSource(), zkDir: "/nonexistent" });
+    opened.push(events);
+    const eventsDust = dustClass(await init.mock.results.at(-1)!.value);
+    expect("chainVersionProbe" in eventsDust.configuration).toBe(true);
+    expect(typeof eventsDust.variantWrittenBy).toBe("function");
+
+    const stateFile = join(dir, "projections.state.json");
+    const projections = await openWallet({ network: "preprod", mnemonicFile, endpoints: OFFLINE, source: liveSource(), zkDir: "/nonexistent", dustSync: "projections", stateFile });
+    const projectionsDust = dustClass(await init.mock.results.at(-1)!.value);
+    expect("chainVersionProbe" in projectionsDust.configuration).toBe(false);
+    expect(projectionsDust.variantWrittenBy).toBeUndefined();
+    expect(typeof projectionsDust.startWithSecretKey).toBe("function");
+    expect(await projections.saveState()).toEqual({ saved: true });
+    await projections.close();
+    opened.push(await openWallet({ network: "preprod", mnemonicFile, endpoints: OFFLINE, source: liveSource(), zkDir: "/nonexistent", dustSync: "projections", stateFile }));
+  });
+});
+
 // Resolve the SDK's own indexer dependency so this behavioral regression exercises the
 // installed service's real decoder/groupedWithin pipeline with transport stubbed out.
 const sdkEntry = import.meta.resolve("@midnightntwrk/wallet-sdk-dust-wallet");

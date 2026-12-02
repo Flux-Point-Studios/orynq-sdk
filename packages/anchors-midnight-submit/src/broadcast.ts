@@ -15,3 +15,32 @@ export async function broadcast(source: MidnightSource, bytes: Uint8Array): Prom
     if (nodeRefusal(error)?.code !== ALREADY_IMPORTED) throw error;
   }
 }
+
+export type NodeValidity =
+  | { valid: true; at: string }
+  | { valid: false; at: string; refusal: "invalid" | "unknown"; kind: number; custom?: number };
+
+// Substrate's InvalidTransaction::Custom, which carries the runtime's own error code.
+const CUSTOM = 7;
+
+// The node's transaction-pool verdict on the exact final bytes, as the runtime's
+// TaggedTransactionQueue_validate_transaction gives it for an external transaction at the node's
+// best block: the check a node runs, proofs included, before it admits bytes. Nothing is sent.
+export async function validateOnNode(source: MidnightSource, bytes: Uint8Array): Promise<NodeValidity> {
+  const best = await source.node.call<unknown>("chain_getBlockHash", []);
+  if (typeof best !== "string" || !/^0x[0-9a-f]{64}$/.test(best)) throw new Error("the node named no best block");
+  const at = best.slice(2);
+  const answer = await source.node.call<unknown>("state_call", ["TaggedTransactionQueue_validate_transaction", `0x02${Buffer.from(midnightExtrinsic(bytes)).toString("hex")}${at}`, best]);
+  const result = typeof answer === "string" && /^0x(?:[0-9a-f]{2})+$/.test(answer) ? Buffer.from(answer.slice(2), "hex") : null;
+  if (result?.[0] === 0 && result.length > 1) return { valid: true, at };
+  if (result?.[0] === 1 && result.length >= 3 && result[1]! <= 1) {
+    const refusal = result[1] === 0 ? "invalid" : "unknown";
+    const kind = result[2]!;
+    if (refusal === "invalid" && kind === CUSTOM) {
+      if (result.length !== 4) throw new Error("the node's validity answer is malformed");
+      return { valid: false, at, refusal, kind, custom: result[3]! };
+    }
+    return { valid: false, at, refusal, kind };
+  }
+  throw new Error("the node's validity answer is malformed");
+}
