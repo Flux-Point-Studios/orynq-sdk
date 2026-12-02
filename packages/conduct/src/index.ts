@@ -98,12 +98,20 @@ export {
   conductCheckpointRoot,
   conductCheckpointSigners,
   conductCursorsEqual,
+  conductTrustAt,
   conductOperatorSigned,
   conductTrustDigest,
   conductVerifierKeysDigest,
+  snapshotConductCheckpoint,
+  snapshotConductCursor,
+  snapshotConductLink,
+  snapshotConductSigner,
+  snapshotConductTrust,
+  snapshotConductTrustSchedule,
   verifyConductCheckpoint,
   verifyConductCheckpointChain,
 } from "./checkpoint.js";
+export { snapshotBytes, snapshotList, snapshotRecord } from "./snapshot.js";
 export type {
   ConductCheckpointLink,
   ConductCheckpointSignature,
@@ -111,4 +119,6 @@ export type {
   ConductCheckpointV1,
   ConductReplayCursor,
   ConductSigner,
+  ConductTrustEpoch,
+  ConductTrustSchedule,
 } from "./checkpoint.js";

@@ -6,9 +6,9 @@ import {
 import * as L8 from "@midnightntwrk/ledger-v8";
 import * as L9 from "@midnightntwrk/ledger-v9";
 import { describe, expect, it } from "vitest";
-import { replayCursor, replayDeployState, type ReplayLedger } from "../../src/conduct-replay.js";
-import { authorizeConductCheckpoint } from "@fluxpointstudios/orynq-sdk-conduct";
-import { endorse, endorsersFor, keyOf, OPERATOR, signerOf, operatorSignature, PINNED_KEYS, readOf, ROSTER, TRUST, type ReplayRead } from "./endorsing.js";
+import { endorseReplayCheckpoint, replayCursor, replayDeployState, type ReplayLedger } from "../../src/conduct-replay.js";
+import { authorizeConductCheckpoint, conductTrustAt } from "@fluxpointstudios/orynq-sdk-conduct";
+import { endorse, endorsersFor, keyOf, OPERATOR, operatorSignature, PINNED_KEYS, readOf, ROSTER, SCHEDULE, signerOf, TRUST, type ReplayRead } from "./endorsing.js";
 import { loadUnit } from "./harness.js";
 import {
   deployReplay, deployState, genesisCheckpoint, OTHER_VERIFIER_KEY, REPLAY_FIXTURE_KEYS, replayBuild, tracedPayments, withFieldsOf, type ReplayDeployment,
@@ -70,7 +70,7 @@ describe("an endorser signs a replay checkpoint only when the deployment's initi
     second.js(o2);
     const c2 = checkpointOf(second, 1n, conductCheckpointRoot(c1), c1.end);
     const link2 = await quorumOf(c2, second, link1);
-    expect(verifyConductCheckpointChain([link1, link2], trust)).toBe(true);
+    expect(verifyConductCheckpointChain([link1, link2], SCHEDULE)).toBe(true);
     expect(c2.end.spent).toBe(9n);
   });
 
@@ -303,7 +303,7 @@ describe("an endorser signs a replay checkpoint only when the deployment's initi
     await expect(endorse(build, { ...endorsers()[1]!, sign: () => new Uint8Array(64) }, c1, evidence(first))).rejects.toThrow(/signature/);
   });
 
-  it("refuses, before claiming, a trust policy other than the pinned one: an attacker roster cannot burn height 2, or height 7 with no chain yet (F1, F1b)", async () => {
+  it("refuses, before claiming, a predecessor quorum under any roster but the pinned schedule's: an attacker roster cannot burn height 2, or height 7 with no chain yet (F1, F1b)", async () => {
     const attackers = [11, 12, 13, 14].map(keyOf);
     const wide = { publicKeys: [...ROSTER, ...attackers].map(k => k.publicKey), threshold: 4 };
     const [o0, o1, o2] = (await runCase(cumulative, 0)).map(e => stepOpeningOf(e, world)) as [StepOpening, StepOpening, StepOpening];
@@ -324,7 +324,7 @@ describe("an endorser signs a replay checkpoint only when the deployment's initi
       expect(rogue.js(o2).complete).toBe(true);
       const claimed = checkpointOf(rogue, height, conductCheckpointRoot(forged), forged.end);
       for (const e of endorsers()) {
-        await expect(endorse(build, e, claimed, evidence(rogue, link), wide), `height ${height}`).rejects.toThrow(/trust policy is not the endorser's pinned one/);
+        await expect(endorse(build, e, claimed, evidence(rogue, link)), `height ${height}`).rejects.toThrow(/predecessor carries no quorum/);
         expect(e.claims).toBe(0);
       }
     }
@@ -342,7 +342,7 @@ describe("an endorser signs a replay checkpoint only when the deployment's initi
     d2.js(o2);
     const c2 = checkpointOf(d2, 2n, conductCheckpointRoot(c1), c1.end);
     const l2 = { checkpoint: c2, endorsements: await Promise.all(signers.map(e => endorse(build, e, c2, evidence(d2, l1)))) };
-    expect(verifyConductCheckpointChain([l0, l1, l2], trust)).toBe(true);
+    expect(verifyConductCheckpointChain([l0, l1, l2], SCHEDULE)).toBe(true);
   });
 
   it("refuses, before claiming, a checkpoint the mandate's operator did not sign: made-up events, another key, another body, none, or no operator pinned (F3)", async () => {
@@ -383,7 +383,7 @@ describe("an endorser signs a replay checkpoint only when the deployment's initi
     for (const p of [p1, p2]) await refusedByAll(p.c, { ...evidence(p.d), operatorSignature: signature }, /operator/);
     const signers = endorsers();
     const endorsements = await Promise.all(signers.map(e => endorse(build, e, whole.c, { ...evidence(whole.d), operatorSignature: signature })));
-    expect(verifyConductCheckpointChain([{ checkpoint: whole.c, endorsements }], trust)).toBe(true);
+    expect(verifyConductCheckpointChain([{ checkpoint: whole.c, endorsements }], SCHEDULE)).toBe(true);
   });
 
   it.each(VERSIONS)("refuses on Ledger %s a checkpoint labelled with a network other than its deploy transaction's, even under the operator's signature (F2)", async version => {
@@ -415,4 +415,141 @@ describe("an endorser signs a replay checkpoint only when the deployment's initi
       for (const e of signers.slice(0, 2)) await expect(endorse(build, e, other, evidence(d)), field).rejects.toThrow(/already endorsed another checkpoint/);
     }
   });
+
+  it("G1: a checkpoint whose end getter answers spent 0 to one read is endorsed, if at all, as the checkpoint it first read; no quorum forms over a spend never replayed", async () => {
+    const [a] = await overCap();
+    const d0 = await deployReplay(genesisCheckpoint(atomsOf(a), [rootOf(a)]));
+    d0.js(a);
+    const honest = checkpointOf(d0, 0n, CONDUCT_CHAIN_GENESIS_ROOT, CONDUCT_GENESIS_CURSOR);
+    const dropped = { ...honest, end: { ...honest.end, spent: 0n } };
+    for (const first of [dropped.end, honest.end]) {
+      const signers = endorsers();
+      const outcomes = [];
+      for (const e of signers.slice(0, 2)) {
+        const request = twoFaced(honest, "end", [first, first === honest.end ? dropped.end : honest.end]);
+        outcomes.push(await endorseReplayCheckpoint(e, request, build, { ...evidence(d0), operatorSignature: operatorSignature(honest) }).then(sig => sig, (x: Error) => x.message));
+      }
+      const signed = outcomes.filter((o): o is { publicKey: string; signature: string } => typeof o !== "string");
+      expect(verifyConductCheckpointChain([{ checkpoint: dropped, endorsements: signed }], SCHEDULE)).toBe(false);
+      if (first === honest.end) expect(verifyConductCheckpointChain([{ checkpoint: honest, endorsements: signed }], SCHEDULE)).toBe(true);
+    }
+  });
+
+  it("G2, G3: a predecessor link, an evidence mandate and an endorser pin answering one value to one read and another to the next are refused or read once", async () => {
+    const [a, b] = await overCap();
+    const forged = checkpointOf(await deployReplay(genesisCheckpoint(atomsOf(a), [rootOf(a)])), 0n, CONDUCT_CHAIN_GENESIS_ROOT, CONDUCT_GENESIS_CURSOR);
+    const pred = { ...forged, end: { ...CONDUCT_GENESIS_CURSOR, traceRoot: Buffer.from(b.statement.prevRollHex as Uint8Array).toString(), nextGuardSequence: 1n, nextTraceSequence: 1n } };
+    const d1 = await deployReplay({ atoms: atomsOf(a), height: 1n, predecessor: conductCheckpointRoot(pred), start: pred.end, targets: [rootOf(b)] });
+    d1.js(b);
+    const c1 = checkpointOf(d1, 1n, conductCheckpointRoot(pred), pred.end);
+    // G2: each endorser's schedule has a threshold that answers 2, then 0.
+    for (const e of ROSTER.map(key => endorsersFor(world.mandate, [{ fromHeight: 0n, trust: twoFaced(TRUST, "threshold", [2, 0]) }], [key])[0]!)) {
+      await expect(endorse(build, e, c1, evidence(d1, { checkpoint: pred, endorsements: [] }))).rejects.toThrow(/predecessor carries no quorum/);
+      expect(e.claims).toBe(0);
+    }
+    // G3: the mandate's cap answers 9, then 1000; the deployment holds atoms for a cap of 1000.
+    const real = await overCap();
+    const [ra, unstated] = real.map(o => rederivedStep(o, { context: { atoms: { ...o.context.atoms, capAmount: 1000n } } })) as [StepOpening, StepOpening];
+    const rb = rederivedStep(unstated, { context: { priorSpent: 5n } });
+    const d = await deployReplay(genesisCheckpoint(atomsOf(ra), [rootOf(ra), rootOf(rb)]));
+    d.js(ra);
+    d.js(rb);
+    const c = checkpointOf(d, 0n, CONDUCT_CHAIN_GENESIS_ROOT, CONDUCT_GENESIS_CURSOR);
+    for (const e of endorsers()) {
+      const mandate = twoFaced(world.mandate, "spendCap", [world.mandate.spendCap, { ...world.mandate.spendCap, amount: 1000n }]);
+      await expect(endorse(build, e, c, { ...evidence(d), mandate })).rejects.toThrow(NOT_PINNED);
+      expect(e.claims).toBe(0);
+    }
+  });
+
+  it("reads every property of every argument at most once: endorseReplayCheckpoint and replayDeployState", async () => {
+    const [o0, o1] = (await runCase(cumulative, 0)).map(e => stepOpeningOf(e, world)) as [StepOpening, StepOpening];
+    const first = await deployReplay(genesisCheckpoint(atomsOf(o0), [rootOf(o0)]));
+    first.js(o0);
+    const c0 = checkpointOf(first, 0n, CONDUCT_CHAIN_GENESIS_ROOT, CONDUCT_GENESIS_CURSOR);
+    const link0 = await quorumOf(c0, first);
+    const second = await deployReplay({ atoms: atomsOf(o0), height: 1n, predecessor: conductCheckpointRoot(c0), start: c0.end, targets: [rootOf(o1)] });
+    second.js(o1);
+    const c1 = checkpointOf(second, 1n, conductCheckpointRoot(c0), c0.end);
+    const [e] = endorsers();
+    expect(await rereads(w => endorseReplayCheckpoint(w(e!), w(c1), w(build), w({ ...evidence(second, link0), operatorSignature: operatorSignature(c1) })))).toEqual([]);
+    expect(await rereads(w => replayDeployState(8, w(build), w(genesisCheckpoint(atomsOf(o0), [rootOf(o0)]))))).toEqual([]);
+  });
+
+  it("L1: a roster rotation pinned as a schedule carries the chain across the handoff; the retired roster cannot vouch for a height past its epoch", async () => {
+    const rotated = { publicKeys: [ROSTER[0]!.publicKey, ROSTER[1]!.publicKey, keyOf(4).publicKey], threshold: 2 };
+    const schedule = [{ fromHeight: 0n, trust: TRUST }, { fromHeight: 1n, trust: rotated }];
+    const [o0, o1] = (await runCase(cumulative, 0)).map(e => stepOpeningOf(e, world)) as [StepOpening, StepOpening];
+    const old = endorsersFor(world.mandate, schedule);
+    const current = endorsersFor(world.mandate, schedule, [ROSTER[0]!, ROSTER[1]!, keyOf(4)]);
+    const first = await deployReplay(genesisCheckpoint(atomsOf(o0), [rootOf(o0)]));
+    first.js(o0);
+    const c0 = checkpointOf(first, 0n, CONDUCT_CHAIN_GENESIS_ROOT, CONDUCT_GENESIS_CURSOR);
+    const link0 = { checkpoint: c0, endorsements: await Promise.all([old[0]!, old[2]!].map(e => endorse(build, e, c0, evidence(first)))) };
+    const second = await deployReplay({ atoms: atomsOf(o0), height: 1n, predecessor: conductCheckpointRoot(c0), start: c0.end, targets: [rootOf(o1)] });
+    second.js(o1);
+    const c1 = checkpointOf(second, 1n, conductCheckpointRoot(c0), c0.end);
+    // Height 1 is endorsed under the rotated roster; its predecessor's quorum is under the retired one.
+    const link1 = { checkpoint: c1, endorsements: await Promise.all([current[1]!, current[2]!].map(e => endorse(build, e, c1, evidence(second, link0)))) };
+    expect(verifyConductCheckpointChain([link0, link1], schedule)).toBe(true);
+    // Retired key 3 is off the roster at height 1.
+    await expect(endorse(build, old[2]!, c1, evidence(second, link0))).rejects.toThrow(/not on the checkpoint roster/);
+    // A height-1 predecessor vouched for by the retired roster is no quorum for height 2.
+    const forged = { ...c1, guardRunId: "retired" };
+    const retiredLink = { checkpoint: forged, endorsements: [0, 2].map(i => ({ publicKey: ROSTER[i]!.publicKey, signature: sign(null, conductCheckpointDigest(forged, TRUST), ROSTER[i]!.privateKey).toString("hex") })) };
+    const third = await deployReplay({ atoms: atomsOf(o0), height: 2n, predecessor: conductCheckpointRoot(forged), start: forged.end, targets: [rootOf(o1)] });
+    const c2 = checkpointOf(third, 2n, conductCheckpointRoot(forged), forged.end);
+    for (const e of current) {
+      await expect(endorse(build, e, c2, evidence(third, retiredLink))).rejects.toThrow(/predecessor carries no quorum/);
+      expect(e.claims).toBe(e === current[0] ? 0 : 1);
+    }
+    expect(() => conductTrustAt([{ fromHeight: 1n, trust: TRUST }], 0n)).toThrow();
+    const misordered = endorsersFor(world.mandate, [{ fromHeight: 0n, trust: TRUST }, { fromHeight: 0n, trust: rotated }]);
+    await expect(endorse(build, misordered[0]!, c0, evidence(first))).rejects.toThrow(/trust schedule/);
+  });
+
+  it("L2: reads the deploy transaction and the current state each with the ledger its own header names: a Ledger 8 deploy whose state is read after the Ledger 9 upgrade signs, an unknown tag is refused", async () => {
+    const [o0] = (await runCase(cumulative, 0)).map(e => stepOpeningOf(e, world)) as [StepOpening];
+    const d = await deployReplay(genesisCheckpoint(atomsOf(o0), [rootOf(o0)]), "replay", 8);
+    d.js(o0);
+    const c = checkpointOf(d, 0n, CONDUCT_CHAIN_GENESIS_ROOT, CONDUCT_GENESIS_CURSOR);
+    const asLedger9 = new L9.ContractState();
+    asLedger9.data = new L9.ChargedState(L9.StateValue.decode(L8.ContractState.deserialize(d.contractState()).data.state.encode() as never));
+    asLedger9.maintenanceAuthority = new L9.ContractMaintenanceAuthority([], 1, 0n);
+    await expect(endorse(build, endorsers()[0]!, c, evidence(d, null, asLedger9.serialize()))).resolves.toMatchObject({ publicKey: keys[0]!.publicKey });
+    const unknown = Buffer.from(d.contractState());
+    unknown.write("midnight:contract-state[v99]", 0, "latin1");
+    await refusedByAll(c, evidence(d, null, unknown), /header/, "unknown state tag");
+    const unknownTx = Buffer.from(d.deployTransaction);
+    unknownTx.write("midnight:transaction[v99]", 0, "latin1");
+    await refusedByAll(c, { ...evidence(d), deployTransaction: unknownTx }, /header/, "unknown transaction tag");
+  });
 });
+
+// A copy of `target` whose `name` answers `values` in turn, one per read, then the last for every later read.
+function twoFaced<T extends object>(target: T, name: string, values: readonly unknown[]): T {
+  let reads = 0;
+  const copy = { ...target };
+  Object.defineProperty(copy, name, { enumerable: true, configurable: true, get: () => values[Math.min(reads++, values.length - 1)] });
+  return copy as T;
+}
+
+// A deep plain copy of `value` inside counting proxies: every property read is tallied by its path. Byte strings,
+// functions and classes pass through.
+function counted<T>(value: T, counts: Map<string, number>, path: string): T {
+  if (typeof value !== "object" || value === null || value instanceof Uint8Array) return value;
+  const plain = Array.isArray(value) ? [...value] : { ...value };
+  return new Proxy(plain as object, {
+    get(target, key, receiver) {
+      const name = `${path}.${String(key)}`;
+      counts.set(name, (counts.get(name) ?? 0) + 1);
+      return counted(Reflect.get(target, key, receiver), counts, name);
+    },
+  }) as T;
+}
+async function rereads(run: (wrap: <T>(value: T) => T) => unknown): Promise<string[]> {
+  const counts = new Map<string, number>();
+  let argument = 0;
+  await run(value => counted(value, counts, `$${argument++}`));
+  return [...counts].filter(([, n]) => n > 1).map(([name, n]) => `${name} x${n}`);
+}

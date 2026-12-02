@@ -50,7 +50,7 @@ export { KNOWN_AUTHORS_FORMAT, KNOWN_AUTHORS_TRUST_ROOTS, SHIPPED_KNOWN_AUTHORS,
 export type { AuthorStatus, CheckpointJson, KnownAuthor, KnownAuthors, KnownAuthorsDocument, SignedKnownAuthors } from "./known-authors.js";
 export { readPrivateFile, writePrivateFile } from "./private-file.js";
 export { KNOWN_RUNTIME_SPEC_VERSIONS, MIDNIGHT_REGISTRIES, assertRegistryGenerations, registryRuntimeAllows } from "./registries.js";
-export { assertTransactionRuntime, decodeTransaction, ledgerParametersIn, runtimeLedger } from "./ledgers.js";
+export { assertTransactionRuntime, decodeTransaction, ledgerParametersIn, runtimeLedger, taggedLedger } from "./ledgers.js";
 export type { FinalTransaction, Ledger } from "./ledgers.js";
 export type { MidnightNetwork, RegistryInfo } from "./registries.js";
 export {

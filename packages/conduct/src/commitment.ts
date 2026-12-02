@@ -33,13 +33,16 @@ const u64le = (value: bigint): Uint8Array => Uint8Array.from({ length: 8 }, (_, 
  * and the window (u64 little-endian), the egress mode byte, the counterparty allowlist root and the egress allowlist root.
  */
 export function mandateAtomsCommitment(mandate: MandateV1): Uint8Array {
-  const commitment = mandateCommitment(mandate);
+  // One encoding of the caller's mandate, read once; C and the atoms are both taken from it.
+  const body = encodeMandate(mandate);
+  const snapshot = decodeMandate(body);
+  const commitment = mandateCommitment(body);
   const domain = new Uint8Array(32);
   domain.set(new TextEncoder().encode(MANDATE_ATOMS_DOMAIN));
-  const { validityWindow, spendCap, egressPolicy } = mandate;
+  const { validityWindow, spendCap, egressPolicy } = snapshot;
   return new Uint8Array(createHash("sha256").update(concatBytes(
     domain, commitment, u64le(validityWindow.notBefore), u64le(validityWindow.notAfter),
     createHash("sha256").update(spendCap.asset, "utf8").digest(), u64le(spendCap.amount), u64le(spendCap.windowSeconds),
-    Uint8Array.of(Number(egressPolicy.mode)), mandate.counterpartyAllowlistRoot, egressPolicy.allowlistRoot,
+    Uint8Array.of(Number(egressPolicy.mode)), snapshot.counterpartyAllowlistRoot, egressPolicy.allowlistRoot,
   )).digest());
 }

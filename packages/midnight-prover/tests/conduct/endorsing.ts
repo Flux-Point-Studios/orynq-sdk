@@ -1,7 +1,7 @@
 import { createPrivateKey, createPublicKey, sign } from "node:crypto";
 import {
-  conductCheckpointBodyDigest, conductTrustDigest, conductVerifierKeysDigest, mandateCommitmentHex,
-  type ConductCheckpointLink, type ConductCheckpointTrust, type ConductCheckpointV1, type MandateV1,
+  conductCheckpointBodyDigest, conductVerifierKeysDigest, mandateCommitmentHex,
+  type ConductCheckpointLink, type ConductCheckpointTrust, type ConductCheckpointV1, type ConductTrustSchedule, type MandateV1,
 } from "@fluxpointstudios/orynq-sdk-conduct";
 import { endorseReplayCheckpoint, type ConductEndorser, type ReplayBuild, type ReplayEndorsementEvidence } from "../../src/conduct-replay.js";
 import { REPLAY_FIXTURE_KEYS, type ReplayDeployment } from "./replay.js";
@@ -15,6 +15,7 @@ export type FixtureKey = ReturnType<typeof keyOf>;
 
 export const ROSTER = [1, 2, 3].map(keyOf);
 export const TRUST: ConductCheckpointTrust = { publicKeys: ROSTER.map(k => k.publicKey), threshold: 2 };
+export const SCHEDULE: ConductTrustSchedule = [{ fromHeight: 0n, trust: TRUST }];
 /** The mandate operator, the guard runner whose key authorizes each checkpoint. */
 export const OPERATOR = keyOf(21);
 export const PINNED_KEYS = conductVerifierKeysDigest(REPLAY_FIXTURE_KEYS);
@@ -36,9 +37,9 @@ export function signerOf(key: FixtureKey) {
   return s;
 }
 
-/** The roster's endorsers, pinned to `TRUST`, the fixture verifier keys and `OPERATOR` as `mandate`'s operator. */
-export const endorsersFor = (mandate: MandateV1) => ROSTER.map(key => Object.assign(signerOf(key), {
-  verifierKeysDigest: PINNED_KEYS, trustDigest: conductTrustDigest(TRUST), operators: { [mandateCommitmentHex(mandate)]: OPERATOR.publicKey },
+/** Endorsers for `keys` (the roster by default), pinned to `schedule`, the fixture verifier keys and `OPERATOR` as `mandate`'s operator. */
+export const endorsersFor = (mandate: MandateV1, schedule: ConductTrustSchedule = SCHEDULE, keys: readonly FixtureKey[] = ROSTER) => keys.map(key => Object.assign(signerOf(key), {
+  verifierKeysDigest: PINNED_KEYS, trustSchedule: schedule, operators: { [mandateCommitmentHex(mandate)]: OPERATOR.publicKey },
 }) satisfies ConductEndorser);
 
 /** `OPERATOR`'s signature over the checkpoint's body, made without an operator's claim record. */
@@ -48,8 +49,8 @@ export const operatorSignature = (checkpoint: ConductCheckpointV1, key: FixtureK
 /** What an endorser reads for a checkpoint replayed by `d`; `endorse` adds `OPERATOR`'s authorization unless it is given. */
 export type ReplayRead = Omit<ReplayEndorsementEvidence, "operatorSignature"> & { readonly operatorSignature?: string };
 export const readOf = (mandate: MandateV1, d: ReplayDeployment, predecessor: ConductCheckpointLink | null = null, contractState = d.contractState()): ReplayRead =>
-  ({ mandate, ledger: d.ledgerVersion, deployTransaction: d.deployTransaction, contractState, predecessor });
+  ({ mandate, deployTransaction: d.deployTransaction, contractState, predecessor });
 
-/** `endorser`'s endorsement of `checkpoint` under `trust`, from what it read, authorized by `OPERATOR` unless `read` says otherwise. */
-export const endorse = (build: ReplayBuild, endorser: ConductEndorser, checkpoint: ConductCheckpointV1, read: ReplayRead, trust: ConductCheckpointTrust = TRUST) =>
-  endorseReplayCheckpoint(endorser, checkpoint, trust, build, { operatorSignature: operatorSignature(checkpoint), ...read });
+/** `endorser`'s endorsement of `checkpoint` from what it read, authorized by `OPERATOR` unless `read` says otherwise. */
+export const endorse = (build: ReplayBuild, endorser: ConductEndorser, checkpoint: ConductCheckpointV1, read: ReplayRead) =>
+  endorseReplayCheckpoint(endorser, checkpoint, build, { operatorSignature: operatorSignature(checkpoint), ...read });
