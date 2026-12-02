@@ -5,7 +5,7 @@ import {
 } from "@fluxpointstudios/orynq-sdk-conduct";
 import { describe, expect, it } from "vitest";
 import { replayCursor } from "../../src/conduct-replay.js";
-import { endorse, endorsersFor, readOf, ROSTER, SCHEDULE, TRUST } from "./endorsing.js";
+import { endorse, endorsersFor, readOf, ROSTER, scheduleOf, TRUST } from "./endorsing.js";
 import { deployReplay, genesisCheckpoint, REPLAY_FIXTURE_KEYS, replayBuild, tracedPayments, type ReplayDeployment } from "./replay.js";
 import { runCase, STEP_FIXTURE, stepOpeningOf, worldOf, type StepOpening } from "./steps.js";
 
@@ -78,7 +78,7 @@ describe("conduct replay checkpoint chain", () => {
       const predecessor = links.at(-1) ?? null;
       links.push({ checkpoint, endorsements: await Promise.all(signers.slice(0, 2).map(e => endorse(build, e, checkpoint, evidence(deployed, predecessor)))) });
     }
-    expect(verifyConductCheckpointChain(links, SCHEDULE)).toBe(true);
+    expect(verifyConductCheckpointChain(links, scheduleOf(world.mandate))).toBe(true);
     // The atoms the compiled step circuits accepted are the library's commitment of the mandate the checkpoints name.
     for (const o of openings) expect(Buffer.from(atomsOf(o)).toString("hex")).toBe(bytesToHex(mandateAtomsCommitment(world.mandate)));
   });
@@ -124,7 +124,7 @@ describe("conduct replay checkpoint chain", () => {
       expect((await step(rogue, o)).spent, label).toBe(5n);
       const asNext = checkpointOf(rogue, 1n, conductCheckpointRoot(c1), start);
       await expect(endorse(build, signers[2]!, asNext, evidence(rogue, link1)), label).rejects.toThrow(/predecessor/);
-      expect(verifyConductCheckpointChain([link1, { checkpoint: asNext, endorsements: signedByAll(asNext) }], SCHEDULE), label).toBe(false);
+      expect(verifyConductCheckpointChain([link1, { checkpoint: asNext, endorsements: signedByAll(asNext) }], scheduleOf(world.mandate)), label).toBe(false);
     }
     expect(() => conductCheckpointRoot(checkpointOf(first, 0n, CONDUCT_CHAIN_GENESIS_ROOT, { ...CONDUCT_GENESIS_CURSOR, traceRoot: Buffer.from(b.statement.prevRollHex as Uint8Array).toString() })))
       .toThrow(/genesis/);
@@ -135,7 +135,7 @@ describe("conduct replay checkpoint chain", () => {
     for (const e of signers.slice(0, 2)) await expect(endorse(build, e, fork, evidence(secondTrace))).rejects.toThrow(/already endorsed another checkpoint/);
     const lone = await endorse(build, signers[2]!, fork, evidence(secondTrace));
     expect(verifyConductCheckpoint(fork, trust, [lone, ...link1.endorsements], null)).toBe(false);
-    expect(verifyConductCheckpointChain([{ checkpoint: fork, endorsements: [lone] }], SCHEDULE)).toBe(false);
+    expect(verifyConductCheckpointChain([{ checkpoint: fork, endorsements: [lone] }], scheduleOf(world.mandate))).toBe(false);
   });
 
   it("refuses an event whose trace sequence is below the start cursor's", async () => {

@@ -4,9 +4,9 @@ import { resolve } from "node:path";
 import { describe, expect, it } from "vitest";
 import {
   authorizeConductCheckpoint, CONDUCT_CHAIN_GENESIS_ROOT, CONDUCT_GENESIS_CURSOR, conductCheckpointBodyDigest, conductCheckpointDigest,
-  conductCheckpointFollows, conductCheckpointRoot, conductCheckpointSigners, conductCursorsEqual, conductOperatorSigned, requireConductContinuation,
+  conductCheckpointFollows, conductCheckpointRoot, conductCheckpointSigners, conductCursorsEqual, conductOperatorSigned,
   conductTrustDigest, conductVerifierKeysDigest, decodeMandate, hexToBytes, mandateAtomsCommitment, mandateCommitment, verifyConductCheckpoint,
-  snapshotBytes, verifyConductCheckpointChain, type ConductCheckpointTrust, type ConductCheckpointV1, type ConductTrustSchedule, type MandateV1,
+  snapshotBytes, snapshotConductTrustSchedule, verifyConductCheckpointChain, type ConductCheckpointTrust, type ConductCheckpointV1, type ConductTrustSchedule, type MandateV1,
 } from "../src/index.js";
 
 const keyOf = (seed: number) => {
@@ -15,7 +15,7 @@ const keyOf = (seed: number) => {
 };
 const keys = [1, 2, 3, 4].map(keyOf);
 const trust: ConductCheckpointTrust = { publicKeys: keys.slice(0, 3).map(k => k.publicKey), threshold: 2 };
-const schedule: ConductTrustSchedule = [{ trust, anchors: {}, closed: [] }];
+const schedule: ConductTrustSchedule = [{ trust, mandates: { ["22".repeat(32)]: keys[3]!.publicKey } }];
 const checkpoint: ConductCheckpointV1 = {
   network: "preprod", contractAddress: "11".repeat(32), provider: "vm-test", guardRunId: "run-1",
   mandateCommitment: "22".repeat(32), height: 0n, predecessorRoot: CONDUCT_CHAIN_GENESIS_ROOT, start: CONDUCT_GENESIS_CURSOR,
@@ -104,7 +104,7 @@ describe("conduct inputs are snapshotted once at every public entry", () => {
       conductCheckpointDigest: w => conductCheckpointDigest(w(second), w(trust)),
       conductCheckpointBodyDigest: w => conductCheckpointBodyDigest(w(second)),
       conductTrustDigest: w => conductTrustDigest(w(trust)),
-      requireConductContinuation: w => requireConductContinuation(w(second), w({ checkpoint, endorsements: [signBy(0, checkpoint), signBy(1, checkpoint)] }), w(schedule)),
+      snapshotConductTrustSchedule: w => snapshotConductTrustSchedule(w(schedule)),
       conductVerifierKeysDigest: w => conductVerifierKeysDigest(w({ st_pa: Uint8Array.of(1), st_pd4: Uint8Array.of(2) })),
       conductCheckpointFollows: w => conductCheckpointFollows(w(second), w(checkpoint)),
       conductCheckpointSigners: w => conductCheckpointSigners(w(second), w(trust), w(endorsements)),

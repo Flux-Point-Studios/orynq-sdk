@@ -7,7 +7,7 @@ import * as L8 from "@midnightntwrk/ledger-v8";
 import * as L9 from "@midnightntwrk/ledger-v9";
 import { taggedLedger } from "@fluxpointstudios/orynq-sdk-anchors-midnight";
 import {
-  conductCheckpointBodyDigest, conductCheckpointDigest, conductCheckpointSigners, conductCursorsEqual, conductOperatorSigned, requireConductContinuation,
+  conductCheckpointBodyDigest, conductCheckpointDigest, conductCheckpointSigners, conductCursorsEqual, conductCheckpointFollows, conductOperatorSigned,
   conductVerifierKeysDigest, decodeMandate, encodeMandate, mandateAtomsCommitment, mandateCommitmentHex, snapshotBytes, snapshotConductCheckpoint,
   snapshotConductCursor, snapshotConductLink, snapshotConductSigner, snapshotConductTrustSchedule, snapshotList, snapshotRecord,
   type ConductCheckpointLink, type ConductCheckpointSignature, type ConductCheckpointV1, type ConductReplayCursor, type ConductSigner,
@@ -119,25 +119,20 @@ export function replayDeployState(ledger: ReplayLedger, build: ReplayBuild, chec
 }
 
 /**
- * One roster key's signing side, with what it pins: the replay build's verifier keys digest, the trust schedule whose
- * current (last) epoch it endorses under (every endorser and verifier pins the identical schedule), and for each mandate
- * commitment it serves the operator's Ed25519 public key. Its claim records the checkpoint's body digest at each position.
+ * One roster key's signing side, with what it pins: the replay build's verifier keys digest and the trust schedule
+ * whose current (last) epoch it endorses under, the mandates that epoch serves and their operators' keys (every
+ * endorser and verifier pins the identical schedule). Its claim records the checkpoint's body digest at each position.
  */
 export interface ConductEndorser extends ConductSigner {
   readonly verifierKeysDigest: string;
   readonly trustSchedule: ConductTrustSchedule;
-  readonly operators: Readonly<Record<string, string>>;
 }
 
 function snapshotEndorser(source: ConductEndorser) {
   const signer = snapshotConductSigner(source);
-  const { verifierKeysDigest, trustSchedule, operators } = source;
-  if (typeof verifierKeysDigest !== "string" || typeof operators !== "object" || operators === null) throw new TypeError("Invalid endorser");
-  const pinned: Readonly<Record<string, unknown>> = { ...operators };
-  if (Object.values(pinned).some(key => typeof key !== "string")) throw new TypeError("Invalid endorser operators");
-  return Object.freeze({
-    ...signer, verifierKeysDigest, schedule: snapshotConductTrustSchedule(trustSchedule), operators: Object.freeze(pinned) as Readonly<Record<string, string>>,
-  });
+  const { verifierKeysDigest, trustSchedule } = source;
+  if (typeof verifierKeysDigest !== "string") throw new TypeError("Invalid endorser");
+  return Object.freeze({ ...signer, verifierKeysDigest, schedule: snapshotConductTrustSchedule(trustSchedule) });
 }
 
 /**
@@ -216,12 +211,12 @@ function requireDeployment(checkpoint: ConductCheckpointV1, build: ReplayBuild, 
 }
 
 /**
- * Endorses a replay checkpoint. It copies every argument once and reads only the copies after. It signs only under the
- * current (last) epoch of its pinned trust schedule. Before it claims the position it refuses unless the checkpoint
- * follows its predecessor and the current epoch admits that predecessor (`requireConductContinuation`: the epoch's
- * anchored tip for the mandate, or a checkpoint carrying a quorum under the current policy; null for a mandate's first
- * checkpoint, unless the epoch anchors the mandate); the endorser's key is on the current roster; the mandate's pinned
- * operator signed the checkpoint's body; the mandate is the one the checkpoint names; `build`'s verifier keys are the endorser's pinned ones and the checkpoint's; the deploy
+ * Endorses a replay checkpoint. It copies every argument once and reads only the copies after. It signs only for a
+ * mandate the current (last) epoch of its pinned trust schedule serves, under that epoch's policy: a mandate of an
+ * ended epoch is refused at every height, genesis included. Before it claims the position it refuses unless the
+ * endorser's key is on the current roster; that epoch's operator for the mandate signed the checkpoint's body; the
+ * checkpoint follows its predecessor (null for the mandate's first checkpoint), which carries a quorum under the current
+ * policy; the mandate is the one the checkpoint names; `build`'s verifier keys are the endorser's pinned ones and the checkpoint's; the deploy
  * transaction is of the checkpoint's network and deploys its contract with exactly the initial state
  * `replayDeployState` makes from the named mandate's atoms, the checkpoint's height, predecessor root and start cursor;
  * and the contract's current state holds the completed replay at the checkpoint's end with its maintenance counter at 0
@@ -229,9 +224,8 @@ function requireDeployment(checkpoint: ConductCheckpointV1, build: ReplayBuild, 
  * a proven call of a pinned circuit. Then it records the checkpoint's body digest (`conductCheckpointBodyDigest`) at its
  * mandate and height, refusing any other body there (another root, or the same root under other labels or another
  * deployment), and signs the endorsement digest under the current policy: with a threshold above half the roster, two
- * bodies at one position reach a quorum only if at least 2 * threshold - roster size endorsers sign both. A key kept
- * across a rotation re-signs the identical body under the new policy; its old-policy signature never counts under it. A predecessor's quorum stands for its own continuity while fewer
- * than `threshold` endorsers of the current roster misbehave.
+ * bodies at one position reach a quorum only if at least 2 * threshold - roster size endorsers sign both. A
+ * predecessor's quorum stands for its own continuity while fewer than `threshold` endorsers misbehave.
  */
 export async function endorseReplayCheckpoint(
   endorser: ConductEndorser,
@@ -243,18 +237,28 @@ export async function endorseReplayCheckpoint(
   const body = snapshotConductCheckpoint(checkpoint);
   const replay = snapshotBuild(build);
   const read = snapshotEvidence(evidence, pins.schedule);
-  const trust = requireConductContinuation(body, read.predecessor, pins.schedule);
+  const current = pins.schedule.at(-1)!;
+  if (!Object.hasOwn(current.mandates, body.mandateCommitment)) {
+    throw new Error(pins.schedule.some(epoch => Object.hasOwn(epoch.mandates, body.mandateCommitment))
+      ? "The checkpoint's mandate belongs to an ended trust epoch"
+      : "The current trust epoch does not serve the checkpoint's mandate");
+  }
+  const { trust } = current;
   const digest = conductCheckpointDigest(body, trust);
   if (!trust.publicKeys.includes(pins.publicKey)) throw new Error("The endorser's key is not on the checkpoint roster");
-  const operator = Object.hasOwn(pins.operators, body.mandateCommitment) ? pins.operators[body.mandateCommitment] : undefined;
-  if (operator === undefined) throw new Error("No operator is pinned for the checkpoint's mandate");
-  if (!conductOperatorSigned(body, operator, read.operatorSignature)) throw new Error("The checkpoint carries no valid signature of its mandate's operator");
+  if (!conductOperatorSigned(body, current.mandates[body.mandateCommitment]!, read.operatorSignature)) {
+    throw new Error("The checkpoint carries no valid signature of its mandate's operator");
+  }
+  const { predecessor } = read;
+  if (!conductCheckpointFollows(body, predecessor?.checkpoint ?? null)) throw new Error("The checkpoint does not follow its predecessor");
+  if (predecessor !== null && conductCheckpointSigners(predecessor.checkpoint, trust, predecessor.endorsements).size < trust.threshold) {
+    throw new Error("The predecessor carries no quorum under the current trust epoch");
+  }
   if (mandateCommitmentHex(read.mandate) !== body.mandateCommitment) throw new Error("The mandate given is not the one the checkpoint names");
   const keys = conductVerifierKeysDigest(replay.verifierKeys);
   if (keys !== pins.verifierKeysDigest || keys !== body.verifierKeysDigest) throw new Error("The replay build's verifier keys are not the pinned ones");
   requireDeployment(body, replay, read);
-  // The claim is the operator-authorized body, which no trust policy changes: a key kept across a rotation re-signs the
-  // identical body under the new policy, and refuses any other body at the position under any policy.
+  // The claim is the operator-authorized body, so the key signs one body per position, the identical one again on retry.
   const recorded = Buffer.from(conductCheckpointBodyDigest(body)).toString("hex");
   if (await pins.claim(`${body.mandateCommitment}:${body.height}`, recorded) !== recorded) {
     throw new Error(`This key already endorsed another checkpoint at height ${body.height} of mandate ${body.mandateCommitment}`);

@@ -15,10 +15,12 @@ export type FixtureKey = ReturnType<typeof keyOf>;
 
 export const ROSTER = [1, 2, 3].map(keyOf);
 export const TRUST: ConductCheckpointTrust = { publicKeys: ROSTER.map(k => k.publicKey), threshold: 2 };
-export const SCHEDULE: ConductTrustSchedule = [{ trust: TRUST, anchors: {}, closed: [] }];
 /** The mandate operator, the guard runner whose key authorizes each checkpoint. */
 export const OPERATOR = keyOf(21);
 export const PINNED_KEYS = conductVerifierKeysDigest(REPLAY_FIXTURE_KEYS);
+/** A one-epoch schedule under `trust` serving `mandate`, operated by `operator`. */
+export const scheduleOf = (mandate: MandateV1, trust: ConductCheckpointTrust = TRUST, operator: string = OPERATOR.publicKey): ConductTrustSchedule =>
+  [{ trust, mandates: { [mandateCommitmentHex(mandate)]: operator } }];
 
 /** A signer for `key` whose claim record is `claimed`, counting the claims it makes and the digests it signs. */
 export function signerOf(key: FixtureKey) {
@@ -37,10 +39,9 @@ export function signerOf(key: FixtureKey) {
   return s;
 }
 
-/** Endorsers for `keys` (the roster by default), pinned to `schedule`, the fixture verifier keys and `OPERATOR` as `mandate`'s operator. */
-export const endorsersFor = (mandate: MandateV1, schedule: ConductTrustSchedule = SCHEDULE, keys: readonly FixtureKey[] = ROSTER) => keys.map(key => Object.assign(signerOf(key), {
-  verifierKeysDigest: PINNED_KEYS, trustSchedule: schedule, operators: { [mandateCommitmentHex(mandate)]: OPERATOR.publicKey },
-}) satisfies ConductEndorser);
+/** Endorsers for `keys` (the roster by default), pinned to `schedule` (by default `mandate`'s one-epoch schedule) and the fixture verifier keys. */
+export const endorsersFor = (mandate: MandateV1, schedule: ConductTrustSchedule = scheduleOf(mandate), keys: readonly FixtureKey[] = ROSTER) =>
+  keys.map(key => Object.assign(signerOf(key), { verifierKeysDigest: PINNED_KEYS, trustSchedule: schedule }) satisfies ConductEndorser);
 
 /** `OPERATOR`'s signature over the checkpoint's body, made without an operator's claim record. */
 export const operatorSignature = (checkpoint: ConductCheckpointV1, key: FixtureKey = OPERATOR) =>

@@ -101,7 +101,6 @@ export {
   conductOperatorSigned,
   conductTrustDigest,
   conductVerifierKeysDigest,
-  requireConductContinuation,
   snapshotConductCheckpoint,
   snapshotConductCursor,
   snapshotConductLink,
@@ -119,7 +118,6 @@ export type {
   ConductCheckpointV1,
   ConductReplayCursor,
   ConductSigner,
-  ConductTrustAnchor,
   ConductTrustEpoch,
   ConductTrustSchedule,
 } from "./checkpoint.js";
