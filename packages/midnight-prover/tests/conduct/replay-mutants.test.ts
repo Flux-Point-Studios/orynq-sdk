@@ -1,13 +1,11 @@
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
-import { createPrivateKey, createPublicKey, sign } from "node:crypto";
-import {
-  CONDUCT_CHAIN_GENESIS_ROOT, CONDUCT_GENESIS_CURSOR, conductVerifierKeysDigest, mandateCommitmentHex, type ConductReplayCursor,
-} from "@fluxpointstudios/orynq-sdk-conduct";
+import { CONDUCT_CHAIN_GENESIS_ROOT, CONDUCT_GENESIS_CURSOR, mandateCommitmentHex, type ConductReplayCursor } from "@fluxpointstudios/orynq-sdk-conduct";
 import { describe, expect, it } from "vitest";
-import { endorseReplayCheckpoint, replayCursor } from "../../src/conduct-replay.js";
+import { replayCursor } from "../../src/conduct-replay.js";
+import { endorse, endorsersFor, PINNED_KEYS, readOf } from "./endorsing.js";
 import {
-  deployReplay, genesisCheckpoint, REPLAY_FIXTURE_KEYS, REPLAY_MUTANTS, replayBuild, tracedPayments, type RecordedPayment, type ReplayDeployment,
+  deployReplay, genesisCheckpoint, REPLAY_MUTANTS, replayBuild, tracedPayments, type RecordedPayment, type ReplayDeployment,
 } from "./replay.js";
 import { runCase, STEP_FIXTURE, stepOpeningOf, worldOf, type StepOpening } from "./steps.js";
 
@@ -109,17 +107,12 @@ async function endorsement(unit: string): Promise<string> {
   const [o] = (await runCase(cumulative, 0)).map(e => stepOpeningOf(e, world)) as [StepOpening];
   const deployment = await deployReplay(genesisCheckpoint(o.statement.atoms as Uint8Array, [o.statement.rollAfter as Uint8Array]), unit);
   deployment.js(o);
-  const privateKey = createPrivateKey({ format: "der", type: "pkcs8", key: Buffer.concat([Buffer.from("302e020100300506032b657004220420", "hex"), Buffer.alloc(32, 1)]) });
-  const publicKey = createPublicKey(privateKey).export({ format: "der", type: "spki" }).subarray(-32).toString("hex");
-  const verifierKeysDigest = conductVerifierKeysDigest(REPLAY_FIXTURE_KEYS);
   const checkpoint = {
     network: "undeployed", contractAddress: deployment.address, provider: "local", guardRunId: "replay-mutants", mandateCommitment: mandateCommitmentHex(world.mandate),
-    height: 0n, predecessorRoot: CONDUCT_CHAIN_GENESIS_ROOT, start: CONDUCT_GENESIS_CURSOR, end: replayCursor(deployment.ledger()), verifierKeysDigest,
+    height: 0n, predecessorRoot: CONDUCT_CHAIN_GENESIS_ROOT, start: CONDUCT_GENESIS_CURSOR, end: replayCursor(deployment.ledger()), verifierKeysDigest: PINNED_KEYS,
     measurementDigest: "66".repeat(32),
   };
-  const endorser = { publicKey, verifierKeysDigest, claim: (_position: string, root: string) => root, sign: (digest: Uint8Array) => new Uint8Array(sign(null, digest, privateKey)) };
-  const evidence = { mandate: world.mandate, ledger: deployment.ledgerVersion, deployTransaction: deployment.deployTransaction, contractState: deployment.contractState(), predecessor: null };
-  return endorseReplayCheckpoint(endorser, checkpoint, { publicKeys: [publicKey], threshold: 1 }, await replayBuild(), evidence).then(() => "signed", (error: Error) => error.message);
+  return endorse(await replayBuild(), endorsersFor(world.mandate)[0]!, checkpoint, readOf(world.mandate, deployment)).then(() => "signed", (error: Error) => error.message);
 }
 
 // The replay mutants whose kill is an endorser's refusal of the honest checkpoint their deployment replays.

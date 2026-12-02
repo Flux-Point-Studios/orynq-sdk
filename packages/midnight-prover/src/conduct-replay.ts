@@ -5,10 +5,10 @@ import * as runtime from "@midnight-ntwrk/compact-runtime";
 import * as L8 from "@midnightntwrk/ledger-v8";
 import * as L9 from "@midnightntwrk/ledger-v9";
 import {
-  conductCheckpointDigest, conductCheckpointFollows, conductCheckpointRoot, conductCheckpointSigners, conductCursorsEqual, conductVerifierKeysDigest,
-  mandateAtomsCommitment, mandateCommitmentHex,
+  conductCheckpointDigest, conductCheckpointFollows, conductCheckpointSigners, conductCursorsEqual, conductOperatorSigned, conductTrustDigest,
+  conductVerifierKeysDigest, mandateAtomsCommitment, mandateCommitmentHex,
   type ConductCheckpointLink, type ConductCheckpointSignature, type ConductCheckpointTrust, type ConductCheckpointV1, type ConductReplayCursor,
-  type MandateV1,
+  type ConductSigner, type MandateV1,
 } from "@fluxpointstudios/orynq-sdk-conduct";
 
 /**
@@ -89,30 +89,29 @@ export function replayDeployState(ledger: ReplayLedger, build: ReplayBuild, chec
   return state;
 }
 
-/** One roster key's signing side. */
-export interface ConductEndorser {
-  readonly publicKey: string;
-  /** The `conductVerifierKeysDigest` of the replay build this key endorses. */
+/**
+ * One roster key's signing side, with what it pins: the replay build's verifier keys digest, the roster and threshold
+ * it endorses under (`conductTrustDigest`), and for each mandate commitment it serves the operator's Ed25519 public key.
+ * Its claim records the whole endorsement digest at each position.
+ */
+export interface ConductEndorser extends ConductSigner {
   readonly verifierKeysDigest: string;
-  /**
-   * Records `root` as this key's endorsement at `position` (`<mandateCommitment>:<height>`) unless a root is already
-   * recorded there, and returns the root recorded there. It must be atomic and durable before it returns.
-   */
-  readonly claim: (position: string, root: string) => string | Promise<string>;
-  /** Signs the 32-byte digest with the Ed25519 key behind `publicKey`. */
-  readonly sign: (digest: Uint8Array) => Uint8Array | Promise<Uint8Array>;
+  readonly trustDigest: string;
+  readonly operators: Readonly<Record<string, string>>;
 }
 
 /**
  * What an endorser read for a checkpoint, each from a finalized block of `ledger`: the transaction that deployed the
- * checkpoint's contract and the contract's state at its address now. With them, the mandate the checkpoint names and
- * its predecessor with that checkpoint's endorsements (null at height 0).
+ * checkpoint's contract and the contract's state at its address now. With them, the mandate the checkpoint names, the
+ * mandate operator's signature over the checkpoint's body (`authorizeConductCheckpoint`), and its predecessor with that
+ * checkpoint's endorsements (null at height 0).
  */
 export interface ReplayEndorsementEvidence {
   readonly mandate: MandateV1;
   readonly ledger: ReplayLedger;
   readonly deployTransaction: Uint8Array;
   readonly contractState: Uint8Array;
+  readonly operatorSignature: string;
   readonly predecessor: ConductCheckpointLink | null;
 }
 
@@ -137,6 +136,17 @@ function requireDeployment(checkpoint: ConductCheckpointV1, build: ReplayBuild, 
   if (!Buffer.from(deployed.serialize()).equals(Buffer.from(expected.serialize()))) {
     throw new Error("The contract's deploy state is not what the pinned replay constructor deploys for this checkpoint");
   }
+  // The ledger names no transaction's network. Its well-formedness check, against an empty ledger of the checkpoint's
+  // network with every other check off and before the earliest intent expires, refuses a transaction of another one.
+  const unchecked = new lib.WellFormedStrictness();
+  for (const check of ["enforceBalancing", "enforceLimits", "verifySignatures", "verifyNativeProofs", "verifyContractProofs"] as const) unchecked[check] = false;
+  const expires = Math.min(...[...transaction.intents!.values()].map(intent => intent.ttl.getTime()));
+  try {
+    transaction.wellFormed(lib.LedgerState.blank(checkpoint.network), unchecked, new Date(expires - 1000));
+  } catch (error) {
+    if (error instanceof Error) throw new Error(`The deploy transaction is not for the checkpoint's network: ${error.message}`);
+    throw error;
+  }
   const current = lib.ContractState.deserialize(evidence.contractState);
   const { threshold, counter } = current.maintenanceAuthority;
   if (counter !== 0n || threshold < 1) throw new Error("The contract's maintenance authority has applied or can apply an update");
@@ -147,15 +157,17 @@ function requireDeployment(checkpoint: ConductCheckpointV1, build: ReplayBuild, 
 }
 
 /**
- * Endorses a replay checkpoint. Before it claims the position it refuses unless the predecessor (null for a mandate's
- * first checkpoint) carries a quorum under `trust` and the checkpoint follows it; the mandate is the one the checkpoint
- * names; `build`'s verifier keys are the endorser's pinned ones and the checkpoint's; the deploy transaction deploys the
- * checkpoint's contract with exactly the initial state `replayDeployState` makes from the named mandate's atoms, the
- * checkpoint's height, predecessor root and start cursor; and the contract's current state holds the completed replay at
- * the checkpoint's end with its maintenance counter at 0 and threshold at least 1. That initial state can sign no
- * maintenance update, so every later state of the contract is a proven call of a pinned circuit. Then it records the root
- * at the checkpoint's mandate and height, refusing a second root there, and signs: with a threshold above half the
- * roster, two roots at one position reach a quorum only if at least 2 * threshold - roster size endorsers sign both. A
+ * Endorses a replay checkpoint. Before it claims the position it refuses unless `trust` is the endorser's pinned policy;
+ * the mandate's pinned operator signed the checkpoint's body; the predecessor (null for a mandate's first checkpoint)
+ * carries a quorum under `trust` and the checkpoint follows it; the mandate is the one the checkpoint names; `build`'s
+ * verifier keys are the endorser's pinned ones and the checkpoint's; the deploy transaction is of the checkpoint's
+ * network and deploys its contract with exactly the initial state `replayDeployState` makes from the named mandate's
+ * atoms, the checkpoint's height, predecessor root and start cursor; and the contract's current state holds the
+ * completed replay at the checkpoint's end with its maintenance counter at 0 and threshold at least 1. That initial
+ * state can sign no maintenance update, so every later state of the contract is a proven call of a pinned circuit. Then
+ * it records the endorsement digest at the checkpoint's mandate and height, refusing any other digest there (another
+ * root, or the same root under other labels or another deployment), and signs: with a threshold above half the roster,
+ * two digests at one position reach a quorum only if at least 2 * threshold - roster size endorsers sign both. A
  * predecessor's quorum stands for its own continuity while fewer than `threshold` endorsers misbehave.
  */
 export async function endorseReplayCheckpoint(
@@ -166,7 +178,11 @@ export async function endorseReplayCheckpoint(
   evidence: ReplayEndorsementEvidence,
 ): Promise<ConductCheckpointSignature> {
   const digest = conductCheckpointDigest(checkpoint, trust);
+  if (conductTrustDigest(trust) !== endorser.trustDigest) throw new Error("The trust policy is not the endorser's pinned one");
   if (!trust.publicKeys.includes(endorser.publicKey)) throw new Error("The endorser's key is not on the checkpoint roster");
+  const operator = Object.hasOwn(endorser.operators, checkpoint.mandateCommitment) ? endorser.operators[checkpoint.mandateCommitment] : undefined;
+  if (operator === undefined) throw new Error("No operator is pinned for the checkpoint's mandate");
+  if (!conductOperatorSigned(checkpoint, operator, evidence.operatorSignature)) throw new Error("The checkpoint carries no valid signature of its mandate's operator");
   const { predecessor, mandate } = evidence;
   if (!conductCheckpointFollows(checkpoint, predecessor?.checkpoint ?? null)) throw new Error("The checkpoint does not follow its predecessor");
   if (predecessor !== null && conductCheckpointSigners(predecessor.checkpoint, trust, predecessor.endorsements).size < trust.threshold) {
@@ -176,8 +192,8 @@ export async function endorseReplayCheckpoint(
   const keys = conductVerifierKeysDigest(build.verifierKeys);
   if (keys !== endorser.verifierKeysDigest || keys !== checkpoint.verifierKeysDigest) throw new Error("The replay build's verifier keys are not the pinned ones");
   requireDeployment(checkpoint, build, evidence);
-  const root = conductCheckpointRoot(checkpoint);
-  if (await endorser.claim(`${checkpoint.mandateCommitment}:${checkpoint.height}`, root) !== root) {
+  const recorded = Buffer.from(digest).toString("hex");
+  if (await endorser.claim(`${checkpoint.mandateCommitment}:${checkpoint.height}`, recorded) !== recorded) {
     throw new Error(`This key already endorsed another checkpoint at height ${checkpoint.height} of mandate ${checkpoint.mandateCommitment}`);
   }
   const endorsement = { publicKey: endorser.publicKey, signature: Buffer.from(await endorser.sign(digest)).toString("hex") };
