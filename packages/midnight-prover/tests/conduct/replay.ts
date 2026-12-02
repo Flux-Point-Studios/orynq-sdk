@@ -8,6 +8,13 @@ import { addSpan, createTrace } from "@fluxpointstudios/orynq-sdk-process-trace"
 import { loadUnit, prepareStatefulCheck } from "./harness.js";
 import { stepOpeningOf, stepWitnessFunctions, type StepOpening, type StepWorld } from "./steps.js";
 
+/** The discrimination mutants of the replay unit; replay-mutants.test.ts kills each one. */
+export const REPLAY_MUTANTS = [
+  "replay_trace_unordered", "replay_clock_unordered", "replay_guard_clock_unordered", "replay_window_unordered", "replay_start_spend_dropped",
+  "replay_start_sequence_dropped", "replay_start_trace_floor_dropped", "replay_start_window_dropped", "replay_start_clock_dropped",
+  "replay_start_guard_clock_dropped", "replay_start_root_dropped",
+];
+
 /**
  * The replay checkpoint a deployment pins: the mandate atoms, its height and predecessor root in the mandate's chain,
  * the cursor it starts at and up to three target roots.

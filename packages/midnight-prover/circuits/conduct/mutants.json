@@ -788,5 +788,83 @@
     "unit": "steps",
     "find": "const left = step.sibRight ? cur : step.sib;\n    const right = step.sibRight ? step.sib : cur;",
     "replace": "const left = cur;\n    const right = step.sib;"
+  },
+  {
+    "id": "replay_trace_unordered",
+    "file": "state.compact",
+    "unit": "replay",
+    "find": "  assert(s.traceSeq >= nextTraceSequence, \"trace sequence must advance\");\n",
+    "replace": ""
+  },
+  {
+    "id": "replay_clock_unordered",
+    "file": "state.compact",
+    "unit": "replay",
+    "zkir": true,
+    "find": "  assert(timestamp >= lastTimestamp && guardClock >= lastGuardClock, \"clock moved backwards\");\n",
+    "replace": ""
+  },
+  {
+    "id": "replay_guard_clock_unordered",
+    "file": "state.compact",
+    "unit": "replay",
+    "find": "timestamp >= lastTimestamp && guardClock >= lastGuardClock",
+    "replace": "timestamp >= lastTimestamp"
+  },
+  {
+    "id": "replay_window_unordered",
+    "file": "state.compact",
+    "unit": "replay",
+    "find": "  assert(s.windowIndex >= windowIndex, \"window moved backwards\");\n",
+    "replace": ""
+  },
+  {
+    "id": "replay_start_spend_dropped",
+    "file": "state.compact",
+    "unit": "replay",
+    "find": "  spent = s.spent;\n",
+    "replace": ""
+  },
+  {
+    "id": "replay_start_sequence_dropped",
+    "file": "state.compact",
+    "unit": "replay",
+    "find": "  nextSequence = s.nextGuardSequence;\n",
+    "replace": ""
+  },
+  {
+    "id": "replay_start_trace_floor_dropped",
+    "file": "state.compact",
+    "unit": "replay",
+    "find": "  nextTraceSequence = s.nextTraceSequence;\n",
+    "replace": ""
+  },
+  {
+    "id": "replay_start_window_dropped",
+    "file": "state.compact",
+    "unit": "replay",
+    "find": "  windowIndex = s.windowIndex;\n",
+    "replace": ""
+  },
+  {
+    "id": "replay_start_clock_dropped",
+    "file": "state.compact",
+    "unit": "replay",
+    "find": "  lastTimestamp = s.lastTimestamp;\n",
+    "replace": ""
+  },
+  {
+    "id": "replay_start_guard_clock_dropped",
+    "file": "state.compact",
+    "unit": "replay",
+    "find": "  lastGuardClock = s.lastGuardClock;\n",
+    "replace": ""
+  },
+  {
+    "id": "replay_start_root_dropped",
+    "file": "state.compact",
+    "unit": "replay",
+    "find": "  latestRoot = s.traceRoot;\n",
+    "replace": ""
   }
 ]

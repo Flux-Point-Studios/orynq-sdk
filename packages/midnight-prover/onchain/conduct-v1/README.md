@@ -20,6 +20,14 @@ A verifier needs the endorsed chain from genesis and the verifier key set before
 
 The replay expects the next guard event to open directly from the prior rolling root. A general process trace may interleave other events, which the replay cannot step over, and a mandate's first guard event must open from the process-trace genesis root. The current profiles cover approved payment, spend-cap refusal and approved egress. Missing allowlist membership is unprovable with these profiles. A refused or unavailable proof supplies no evidence of a breach. Timestamps and spend are public. Spend represents guard authorizations and actual effects require executor receipts.
 
+## Tests
+
+`tests/conduct/replay-v1.test.ts` replays the fixture checkpoints; `checkpoint-chain.test.ts` deploys checkpoints at genesis and at a predecessor's end cursor and drives the split-checkpoint attack through the contract and the conduct package's chain verifier and endorser. `replay-mutants.test.ts` refuses, in the generated JS and in the compiled constraints with every JS assert stripped, a trace sequence, an action clock, a guard clock or a window that moves backwards, within a checkpoint and across one, a restarted guard sequence, and spend restated at zero after the predecessor's; and it kills every replay mutant in `circuits/conduct/mutants.json` (each order assert, and each start cursor field left at zero by the constructor) with the compiled unit as the control. `replay_clock_unordered` is mock-compiled: the unit's constraints refuse an action clock that runs backwards and the mutant's accept it. A discrimination run swaps the replay unit for it and must fail:
+
+```sh
+CONDUCT_REPLAY_UNIT=mutants/replay_clock_unordered pnpm exec vitest run --config packages/midnight-prover/vitest.conduct.config.mts packages/midnight-prover/tests/conduct/replay-mutants.test.ts -t "refuses every backwards"
+```
+
 ## Local rehearsal
 
 Run the existing build command with the pinned Compact and ZKIR tools. It emits source and circuits under `conduct-managed/replay` and checks their hashes against `circuits/conduct/pins.json`. The conduct Vitest suite checks the compiled constraints with generated JavaScript assertions stripped.
