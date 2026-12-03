@@ -6,7 +6,7 @@ import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { SINGLETONS, VISIBILITY, checkLayouts, npmInstallFailure, packedSpecs, singletonCopies } from "./post-publish-check.mjs";
+import { SINGLETONS, VISIBILITY, checkLayouts, npmFailure, packedSpecs, platformMismatch, singletonCopies } from "./post-publish-check.mjs";
 
 const scratchDirs: string[] = [];
 const scratch = () => {
@@ -39,7 +39,7 @@ describe("npm install failure diagnostics", () => {
       `npm ${prefix} Found: secret-package@1.0.0`,
       `npm ${prefix} A complete log of this run can be found in: /private/npm/_logs/debug.log`,
     ].join("\n");
-    expect(npmInstallFailure({ code: 1, stderr })).toBe(
+    expect(npmFailure({ code: 1, stderr })).toBe(
       "npm install failed (exit=1, npm=ERESOLVE): dependency resolution conflict",
     );
   });
@@ -53,22 +53,34 @@ describe("npm install failure diagnostics", () => {
       `npm error ${"x".repeat(100_000)}`,
       "npm error A complete log of this run can be found in: /private/npm/_logs/debug.log",
     ].join("\n");
-    expect(npmInstallFailure({ code: 1, stderr })).toBe(
+    expect(npmFailure({ code: 1, stderr })).toBe(
       "npm install failed (exit=1, npm=ENOTFOUND, errno=ENOTFOUND, syscall=getaddrinfo): registry hostname lookup failed",
     );
   });
 
   it("retains an HTTP failure status without copying the request URL", () => {
-    expect(npmInstallFailure({ code: 1, stderr: "npm error code E503\nnpm error 503 Service Unavailable - GET https://SECRET@example.invalid/private\n" })).toBe(
+    expect(npmFailure({ code: 1, stderr: "npm error code E503\nnpm error 503 Service Unavailable - GET https://SECRET@example.invalid/private\n" })).toBe(
       "npm install failed (exit=1, npm=E503, http=503)",
     );
   });
 
   it("does not treat unrecognized or malformed text as a structured diagnostic", () => {
-    expect(npmInstallFailure({ code: "SECRET", stderr: "npm error code E404 SECRET\nnpm error syscall getaddrinfo SECRET\nnpm error errno ENOTFOUND SECRET" })).toBe(
+    expect(npmFailure({ code: "SECRET", stderr: "npm error code E404 SECRET\nnpm error syscall getaddrinfo SECRET\nnpm error errno ENOTFOUND SECRET" })).toBe(
       "npm install failed (exit=unavailable, npm=unavailable)",
     );
-    expect(npmInstallFailure({})).toBe("npm install failed (exit=unavailable, npm=unavailable)");
+    expect(npmFailure({})).toBe("npm install failed (exit=unavailable, npm=unavailable)");
+  });
+});
+
+describe("platformMismatch", () => {
+  it("names the os or cpu field that excludes the runner, with npm's allow-list and !-block semantics", () => {
+    expect(platformMismatch({ os: ["win32"] }, "linux", "x64")).toBe("os win32");
+    expect(platformMismatch({ os: ["win32", "linux"] }, "linux", "x64")).toBeNull();
+    expect(platformMismatch({ os: ["!linux"] }, "linux", "x64")).toBe("os !linux");
+    expect(platformMismatch({ os: ["!win32"] }, "linux", "x64")).toBeNull();
+    expect(platformMismatch({ cpu: ["arm64"] }, "linux", "x64")).toBe("cpu arm64");
+    expect(platformMismatch({ os: ["linux"], cpu: ["x64", "arm64"] }, "linux", "x64")).toBeNull();
+    expect(platformMismatch({}, "linux", "x64")).toBeNull();
   });
 });
 
@@ -129,6 +141,7 @@ describe("checkLayouts against a registry", () => {
   let staleInstallMetadata = 0;
   let server: Server;
   let url = "";
+  const foreignOs = process.platform === "win32" ? "linux" : "win32";
 
   const publish = (name: string, version: string, files: Record<string, string>) => {
     (packages[name] ??= {})[version] = tarball(files);
@@ -151,6 +164,19 @@ describe("checkLayouts against a registry", () => {
     publish("@f/serve-on-import", "1.0.0", {
       "package.json": manifest("@f/serve-on-import", "1.0.0", { exports: "./i.js" }),
       "i.js": "setInterval(() => {}, 1000);",
+    });
+
+    publish("@f/elsewhere", "1.0.0", {
+      "package.json": manifest("@f/elsewhere", "1.0.0", { exports: "./i.js", os: [foreignOs], dependencies: { "@midnightntwrk/ledger-v8": "^8.1.0" } }),
+      "i.js": 'import "@midnightntwrk/ledger-v8";',
+    });
+    publish("@f/elsewhere-peer", "1.0.0", {
+      "package.json": manifest("@f/elsewhere-peer", "1.0.0", { exports: "./i.js", os: [foreignOs], peerDependencies: { "@midnightntwrk/ledger-v8": "8.1.0" } }),
+      "i.js": "",
+    });
+    publish("@f/peer-latest", "1.0.0", {
+      "package.json": manifest("@f/peer-latest", "1.0.0", { exports: "./i.js", peerDependencies: { "@midnightntwrk/ledger-v8": "8.1.3" } }),
+      "i.js": "",
     });
 
     server = createServer((req, res) => {
@@ -180,6 +206,9 @@ describe("checkLayouts against a registry", () => {
       if (name === "@f/eventually-visible" && staleInstallMetadata) staleInstallMetadata--;
       res.end(JSON.stringify({ name, "dist-tags": { latest: all.sort().at(-1) }, versions: Object.fromEntries(all.map((v) => [v, meta(v)])) }));
     });
+    // Node closes an idle keep-alive socket after 5 s by default. A test that waits on npm for longer leaves fetch a socket the
+    // server is closing, so the next registry read resets and spends one of the counted visibility attempts.
+    server.keepAliveTimeout = 0;
     await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
     url = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
   });
@@ -257,6 +286,27 @@ describe("checkLayouts against a registry", () => {
       ["@f/serve-on-import@1.0.0"],
       ["@f/cli-only@1.0.0", "@f/serve-on-import@1.0.0"],
     ]);
+  });
+
+  it("installs a package built for another platform with --force, imports it, and keeps it in the combined layout", async () => {
+    expect(await checkLayouts(["@f/elsewhere@1.0.0", "@f/good@1.0.0"], options())).toEqual({
+      problems: [],
+      layouts: [
+        { specs: ["@f/elsewhere@1.0.0"], copies: { "@midnightntwrk/ledger-v8": ["8.1.3"] }, forced: [`@f/elsewhere@1.0.0 (os ${foreignOs})`] },
+        { specs: ["@f/good@1.0.0"], copies: { "@midnightntwrk/ledger-v8": ["8.1.3"] } },
+        {
+          specs: ["@f/elsewhere@1.0.0", "@f/good@1.0.0"],
+          copies: { "@midnightntwrk/ledger-v8": ["8.1.3"] },
+          forced: [`@f/elsewhere@1.0.0 (os ${foreignOs})`],
+        },
+      ],
+    });
+  });
+
+  it("still refuses a peer conflict that --force let npm install", async () => {
+    // Root-level peers of different exact versions cannot both be met; each package alone installs cleanly.
+    const { problems } = await checkLayouts(["@f/elsewhere-peer@1.0.0", "@f/peer-latest@1.0.0"], options());
+    expect(problems).toEqual(["@f/elsewhere-peer@1.0.0 + @f/peer-latest@1.0.0: npm ls failed (exit=1, npm=ELSPROBLEMS)"]);
   });
 
   it("removes every probe project it installed", async () => {
