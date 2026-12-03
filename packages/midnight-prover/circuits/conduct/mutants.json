@@ -793,6 +793,7 @@
     "id": "replay_trace_unordered",
     "file": "state.compact",
     "unit": "replay",
+    "zkir": true,
     "find": "  assert(s.traceSeq >= nextTraceSequence, \"trace sequence must advance\");\n",
     "replace": ""
   },
@@ -808,6 +809,7 @@
     "id": "replay_guard_clock_unordered",
     "file": "state.compact",
     "unit": "replay",
+    "zkir": true,
     "find": "timestamp >= lastTimestamp && guardClock >= lastGuardClock",
     "replace": "timestamp >= lastTimestamp"
   },
@@ -815,6 +817,7 @@
     "id": "replay_window_unordered",
     "file": "state.compact",
     "unit": "replay",
+    "zkir": true,
     "find": "  assert(s.windowIndex >= windowIndex, \"window moved backwards\");\n",
     "replace": ""
   },
@@ -873,5 +876,99 @@
     "unit": "replay",
     "find": "  start = s;\n",
     "replace": ""
+  },
+  {
+    "id": "replay_count_empty",
+    "file": "state.compact",
+    "unit": "replay",
+    "find": "count > 0 && count <= 3",
+    "replace": "count <= 3"
+  },
+  {
+    "id": "replay_count_unbounded",
+    "file": "state.compact",
+    "unit": "replay",
+    "find": "count > 0 && count <= 3",
+    "replace": "count > 0"
+  },
+  {
+    "id": "replay_complete_unchecked",
+    "file": "state.compact",
+    "unit": "replay",
+    "zkir": true,
+    "find": "  assert(!complete, \"checkpoint replay complete\");\n",
+    "replace": ""
+  },
+  {
+    "id": "replay_sequence_unchecked",
+    "file": "state.compact",
+    "unit": "replay",
+    "zkir": true,
+    "find": "  assert(s.dataSeq == nextSequence, \"noncontiguous guard sequence\");\n",
+    "replace": ""
+  },
+  {
+    "id": "replay_mandate_unchecked",
+    "file": "state.compact",
+    "unit": "replay",
+    "zkir": true,
+    "find": "  assert(s.atoms == mandate, \"mandate does not match checkpoint\");\n",
+    "replace": ""
+  },
+  {
+    "id": "replay_prev_root_unchecked",
+    "file": "state.compact",
+    "unit": "replay",
+    "zkir": true,
+    "find": "  hexOfBytes(s.prevRollHex as Vector<64, Uint<8>>, latestRoot as Vector<32, Uint<8>>);\n",
+    "replace": ""
+  },
+  {
+    "id": "replay_root_unchecked",
+    "file": "state.compact",
+    "unit": "replay",
+    "zkir": true,
+    "find": "  assert(s.rollAfter == expectedRoot, \"checkpoint target root mismatch\");\n",
+    "replace": ""
+  },
+  {
+    "id": "replay_window_reset_always",
+    "file": "state.compact",
+    "unit": "replay",
+    "zkir": true,
+    "find": "s.windowIndex == windowIndex ? spent : 0",
+    "replace": "0"
+  },
+  {
+    "id": "replay_window_reset_never",
+    "file": "state.compact",
+    "unit": "replay",
+    "zkir": true,
+    "find": "s.windowIndex == windowIndex ? spent : 0",
+    "replace": "spent"
+  },
+  {
+    "id": "replay_prior_spend_unchecked",
+    "file": "state.compact",
+    "unit": "replay",
+    "zkir": true,
+    "find": "  assert(s.priorSpent == initialSpend, \"prior spend differs from predecessor\");\n",
+    "replace": ""
+  },
+  {
+    "id": "replay_charge_on_denial",
+    "file": "state.compact",
+    "unit": "replay",
+    "zkir": true,
+    "find": "s.verdict == 0 ? amount : 0",
+    "replace": "amount"
+  },
+  {
+    "id": "replay_charge_dropped",
+    "file": "state.compact",
+    "unit": "replay",
+    "zkir": true,
+    "find": "s.verdict == 0 ? amount : 0",
+    "replace": "0"
   }
 ]

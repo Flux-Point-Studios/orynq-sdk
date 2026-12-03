@@ -16,7 +16,9 @@ import { stepOpeningOf, stepWitnessFunctions, type StepOpening, type StepWorld }
 export const REPLAY_MUTANTS = [
   "replay_trace_unordered", "replay_clock_unordered", "replay_guard_clock_unordered", "replay_window_unordered", "replay_start_spend_dropped",
   "replay_start_sequence_dropped", "replay_start_trace_floor_dropped", "replay_start_window_dropped", "replay_start_clock_dropped",
-  "replay_start_guard_clock_dropped", "replay_start_root_dropped", "replay_sealed_start_dropped",
+  "replay_start_guard_clock_dropped", "replay_start_root_dropped", "replay_sealed_start_dropped", "replay_count_empty", "replay_count_unbounded",
+  "replay_complete_unchecked", "replay_sequence_unchecked", "replay_mandate_unchecked", "replay_prev_root_unchecked", "replay_root_unchecked",
+  "replay_window_reset_always", "replay_window_reset_never", "replay_prior_spend_unchecked", "replay_charge_on_denial", "replay_charge_dropped",
 ];
 
 /** The first checkpoint of a mandate's chain, at the genesis cursor. */
