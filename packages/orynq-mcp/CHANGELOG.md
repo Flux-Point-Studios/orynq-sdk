@@ -1,5 +1,18 @@
 # @fluxpointstudios/orynq-mcp
 
+## 0.7.2
+
+### Patch Changes
+
+- Updated dependencies [e195fa5]
+- Updated dependencies [88965ad]
+- Updated dependencies [709a96c]
+- Updated dependencies [2f9aff4]
+  - @fluxpointstudios/orynq-sdk-anchors-materios@0.7.1
+  - @fluxpointstudios/orynq-sdk-core@0.5.0
+  - @fluxpointstudios/orynq-sdk-process-trace@0.4.1
+  - @fluxpointstudios/orynq-sdk-anchors-cardano@0.5.2
+
 ## 0.7.1
 
 ### Patch Changes

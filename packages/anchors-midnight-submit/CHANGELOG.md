@@ -1,5 +1,29 @@
 # @fluxpointstudios/orynq-sdk-anchors-midnight-submit
 
+## 0.2.2
+
+### Patch Changes
+
+- Updated dependencies [1f17223]
+- Updated dependencies [2dc979e]
+- Updated dependencies [4c31e6a]
+- Updated dependencies [f0506aa]
+- Updated dependencies [08dad6a]
+- Updated dependencies [5b3e59e]
+- Updated dependencies [88965ad]
+- Updated dependencies [8e0589e]
+- Updated dependencies [ebb19e3]
+- Updated dependencies [17af654]
+- Updated dependencies [f893eec]
+- Updated dependencies [eb9cdd7]
+- Updated dependencies [1f17223]
+- Updated dependencies [0b7a82b]
+- Updated dependencies [709a96c]
+- Updated dependencies [2f9aff4]
+  - @fluxpointstudios/orynq-sdk-anchors-midnight@0.5.0
+  - @fluxpointstudios/orynq-sdk-core@0.5.0
+  - @fluxpointstudios/orynq-sdk-midnight-prover@0.5.0
+
 ## 0.2.1
 
 ### Patch Changes

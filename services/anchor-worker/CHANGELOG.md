@@ -1,5 +1,12 @@
 # @fluxpointstudios/anchor-worker
 
+## 1.0.4
+
+### Patch Changes
+
+- Updated dependencies [2f9aff4]
+  - @fluxpointstudios/orynq-sdk-anchors-cardano@0.5.2
+
 ## 1.0.3
 
 ### Patch Changes

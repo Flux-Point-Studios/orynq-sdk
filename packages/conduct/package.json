@@ -1,6 +1,6 @@
 {
   "name": "@fluxpointstudios/orynq-sdk-conduct",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Canonical agent mandates, predicate compilation and runtime conduct guards",
   "type": "module",
   "main": "./dist/index.cjs",
