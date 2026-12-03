@@ -74,7 +74,11 @@ const benchPins = readJson(join(pkg, "bench/conduct/pins.json"));
 const benchSpec = readJson(join(pkg, "bench/conduct/bench.json"));
 /** Every pinned provable circuit: its unit or bench group, and its pin. */
 const pinned = new Map();
-for (const [unit, { circuits }] of Object.entries(conductPins.units)) for (const [id, pin] of Object.entries(circuits)) pinned.set(id, { unit, pin });
+for (const [unit, { circuits }] of Object.entries(conductPins.units)) {
+  // The stateful replay uses a deployed predecessor and its own integration rehearsal.
+  if (unit === "replay") continue;
+  for (const [id, pin] of Object.entries(circuits)) pinned.set(id, { unit, pin });
+}
 for (const [group, { circuits }] of Object.entries(benchPins.groups)) for (const [id, pin] of Object.entries(circuits)) pinned.set(id, { unit: "bench", group, pin });
 
 // The parameter files the installer pins, by k.

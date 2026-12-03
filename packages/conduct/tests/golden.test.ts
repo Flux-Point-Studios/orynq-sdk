@@ -4,7 +4,9 @@ import { hexToBytes } from "../src/bytes.js";
 import { decodeMandate, encodeMandate } from "../src/codec.js";
 import { bytesToHex } from "../src/bytes.js";
 import {
+  MANDATE_ATOMS_DOMAIN,
   MANDATE_COMMITMENT_DOMAIN,
+  mandateAtomsCommitment,
   mandateCommitmentHex,
 } from "../src/commitment.js";
 import { MandateError } from "../src/errors.js";
@@ -120,6 +122,16 @@ describe("commitment hash stability", () => {
     );
     expect(mandateCommitmentHex(fromJson(base.mandate))).toBe(
       "22a6735085042fe7f4e973bec93066bac8036cc0a55543866968e3e11cffee0b",
+    );
+  });
+
+  it("pins the base vector's atoms commitment K, recomputed apart from this library", () => {
+    // SHA-256 of the zero-padded 32-byte domain, C, notBefore and notAfter (u64 LE), SHA-256("lovelace"), the cap and
+    // window (u64 LE), the egress mode byte, the counterparty root and the egress root, computed in Python.
+    const base = vectors.valid[0] as Vectors["valid"][number];
+    expect(MANDATE_ATOMS_DOMAIN).toBe("orynq:conduct:mandate-atoms:v1");
+    expect(bytesToHex(mandateAtomsCommitment(fromJson(base.mandate)))).toBe(
+      "4951143d4ff935a3d3127affbe2b6ead2d35f2569c663a63753a74ee3a8a3f67",
     );
   });
 });

@@ -73,7 +73,7 @@ const rereview = [
   ["N31_policy_not_snapshotted", "guard.ts", "this.policy = decodeMandate(encodeMandate(mandate));", "this.policy = mandate; encodeMandate(mandate);"],
   ["N33_evaluate_action_copy_removed", "guard.ts", "    action = { ...action };\n    validateAction(action);\n    const { validityWindow }", "    validateAction(action);\n    const { validityWindow }"],
   ["N34_replay_snapshot_skipped", "guard.ts", "const event = snapshotGuardEvent(source);", "const event = source;"],
-  ["E01_event_unknown_key_check_removed", "events.ts", "  if (Reflect.ownKeys(event).some(key => typeof key !== \"string\" || !keys.includes(key))) throw new Error(\"unknown guard event field\");\n", ""],
+  ["E01_event_unknown_key_check_removed", "events.ts", "snapshotRecord(source, [], \"unknown guard event field\", [...GUARD_EVENT_KEYS, ...DENIAL_KEYS])", "Object.freeze({ ...source })"],
   ["E02_event_digest_check_removed", "events.ts", "\n    || event.actionDigest !== actionDigestHex(event.action)) {", ") {"],
   ["E03_event_denial_rule_check_removed", "events.ts", "if (event.type === \"orynq.conduct.guard.denial.v1\"\n    && (typeof event.reason !== \"string\" || !Object.hasOwn(DENIAL_RULES, event.reason) || event.rule !== DENIAL_RULES[event.reason])) {", "if (false) {"],
   ["E04_event_type_check_removed", "events.ts", "if (event.type !== \"orynq.conduct.guard.action.v1\" && event.type !== \"orynq.conduct.guard.denial.v1\") {", "if (false) {"],

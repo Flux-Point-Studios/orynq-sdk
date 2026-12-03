@@ -9,7 +9,7 @@ import { Lifecycle, type TransactionLifecycleService } from "@midnightntwrk/wall
 import { makeIndexerChainVersionProbe } from "@midnightntwrk/wallet-sdk-capabilities/chainVersion";
 import { CustomForkingDustWallet, dustVariantConfigurations, type DefaultDustConfiguration, type DustWalletClass } from "@midnightntwrk/wallet-sdk-dust-wallet";
 import { V1Builder } from "@midnightntwrk/wallet-sdk-dust-wallet/v1";
-import { CoinsAndBalances, V2Builder } from "@midnightntwrk/wallet-sdk-dust-wallet/v2";
+import { CoinsAndBalances, SyncService as DustSync, V2Builder } from "@midnightntwrk/wallet-sdk-dust-wallet/v2";
 import { WalletEntrySchema, WalletFacade, mergeWalletEntries, type BalancingRecipe, type DefaultConfiguration, type FacadeState, type LifecycleTx } from "@midnightntwrk/wallet-sdk-facade";
 import { ShieldedWallet } from "@midnightntwrk/wallet-sdk-shielded";
 import { PublicKey, UnshieldedWallet } from "@midnightntwrk/wallet-sdk-unshielded-wallet";
@@ -68,13 +68,35 @@ const SYNC_BATCH_SIZE = 1000;
 export const largestCoinFirst: CoinsAndBalances.CoinSelection = (coins) =>
   coins.filter((coin) => coin.value > 0n).sort((a, b) => (b.value > a.value ? 1 : b.value < a.value ? -1 : 0))[0];
 
-// The SDK's DustWallet, both ledgers' variants taking coins largest first.
-function operatorDustWallet(configuration: DefaultDustConfiguration): DustWalletClass {
+// How the ledger 9 DUST wallet syncs: by replaying every DUST ledger event since genesis, or by the
+// SDK's projections pass, which reads the wallet's own generations and nullifiers and the collapsed
+// commitment tree instead.
+export type DustSync = "events" | "projections";
+
+// The protocol version of the indexer's newest block. The SDK's own probe asks for the version of
+// the chain's first block, which on a chain that began under ledger 8 starts the ledger 8 variant
+// and replays the whole ledger 8 DUST history before any projections pass can run.
+export const headChainVersionProbe = (indexerHttpUrl: string) => async (): Promise<ProtocolVersion.ProtocolVersion> => {
+  const response = await fetch(indexerHttpUrl, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ query: "query Head { block { protocolVersion } }" }) });
+  const version = response.ok ? ((await response.json()) as { data?: { block?: { protocolVersion?: unknown } } }).data?.block?.protocolVersion : undefined;
+  if (!Number.isSafeInteger(version) || (version as number) < 0) throw new Error("the indexer named no protocol version for its newest block");
+  return ProtocolVersion.ProtocolVersion(BigInt(version as number));
+};
+
+// The SDK's DustWallet, both ledgers' variants taking coins largest first. With projections the
+// ledger 9 variant syncs by projections, and a wallet starts at the variant of the chain's newest
+// block, so on a chain past ledger 9 nothing of the ledger 8 DUST history is replayed.
+function operatorDustWallet(configuration: DefaultDustConfiguration, dustSync: DustSync): DustWalletClass {
   const { v1, v2, migration } = dustVariantConfigurations(configuration);
+  const projections = dustSync === "projections";
+  const ledger9 = projections
+    ? new V2Builder().withDefaults().withSync(DustSync.makeEventLessSyncService, DustSync.makeEventLessSyncCapability).withStartAuxDefaults()
+    : new V2Builder().withDefaults();
+  const chainVersionProbe = projections ? headChainVersionProbe(configuration.indexerClientConnection.indexerHttpUrl) : makeIndexerChainVersionProbe(configuration);
   return CustomForkingDustWallet(
-    { ...configuration, chainVersionProbe: makeIndexerChainVersionProbe(configuration) },
+    { ...configuration, chainVersionProbe },
     { builder: new V1Builder().withDefaults().withCoinSelection(() => largestCoinFirst), configuration: v1 },
-    { builder: new V2Builder().withDefaults().withMigration(migration).withCoinSelection(() => largestCoinFirst), configuration: v2 },
+    { builder: ledger9.withMigration(migration).withCoinSelection(() => largestCoinFirst), configuration: v2 },
   );
 }
 
@@ -352,6 +374,8 @@ export interface WalletOptions {
   // moved aside only once none of them holds a fee of this wallet that may still land.
   journals?: readonly string[];
   costParameters?: CostParameters;
+  // "events" unless given.
+  dustSync?: DustSync;
 }
 
 const ledgerOf = (tx: UnboundTransaction) => (tx instanceof L9.Transaction ? 9 : 8);
@@ -395,6 +419,16 @@ export async function openWallet(options: WalletOptions): Promise<OperatorWallet
   };
   await assertSameChain(source, network);
   const transport = await credentialRelay(endpoints);
+  // A fresh projections wallet starts at the variant the newest block names. Should the indexer not
+  // name ledger 9 there, the SDK would start the ledger 8 variant and silently replay the chain's
+  // whole ledger 8 DUST history, so the open fails instead.
+  if (options.dustSync === "projections" && !saved) {
+    const version = await headChainVersionProbe(transport.indexerHttpUrl)().catch(() => null);
+    if (version === null || version < MIDNIGHT_FORKS.v9) {
+      await transport.close();
+      throw new Error(`a fresh projections DUST wallet needs a chain past ledger 9, and the ${network} indexer ${version === null ? "named no protocol version" : `names ${version}`} for its newest block; the wallet was not opened`);
+    }
+  }
   const submitTo = (tx: FinalTransaction) => broadcast(source, tx.serialize());
   const configuration = {
     networkId: network,
@@ -426,7 +460,7 @@ export async function openWallet(options: WalletOptions): Promise<OperatorWallet
         return subWallet("unshielded", Unshielded, () => Unshielded.startWithPublicKey(PublicKey.fromKeyStore(secrets.night)));
       },
       dust: (c) => {
-        const Dust = operatorDustWallet(c);
+        const Dust = operatorDustWallet(c, options.dustSync ?? "events");
         return subWallet("dust", Dust, () => Dust.startWithSeed(secrets.seeds.dust));
       },
       transactionLifecycleService: () => journalCustodyLifecycle(),

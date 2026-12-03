@@ -78,6 +78,50 @@ describe("credentialRelay", () => {
     expect(up.seen.posts[0]!.body).toBe('{"query":"{ block { height } }"}');
   });
 
+  it("follows no redirect, so the credential never reaches another origin", async () => {
+    const elsewhere = await upstream();
+    closers.push(elsewhere.close);
+    const redirecting = createServer((_, res) => res.writeHead(307, { location: `http://${elsewhere.base}/stolen` }).end());
+    await new Promise<void>((resolve) => redirecting.listen(0, "127.0.0.1", resolve));
+    closers.push(() => new Promise<void>((resolve) => { redirecting.closeAllConnections(); redirecting.close(() => resolve()); }));
+    const base = `127.0.0.1:${(redirecting.address() as AddressInfo).port}`;
+    const relay = await credentialRelay({ operator: "test", indexer: `http://${base}/api/v0`, indexerWs: `ws://${base}/api/v0/ws`, node: `http://${base}/rpc`, headers: { project_id: SECRET } });
+    closers.push(() => relay.close());
+    const res = await fetch(relay.indexerHttpUrl, { method: "POST", headers: { "content-type": "application/json" }, body: "{}" });
+    expect(res.status).toBe(502);
+    expect(await res.text()).not.toContain(SECRET);
+    expect(elsewhere.seen.posts).toHaveLength(0);
+  });
+
+  it("survives an upstream that resets partway through its answer, answering 502 or closing the client", async () => {
+    const resetting = createServer((_, res) => {
+      res.writeHead(200, { "content-type": "application/json" });
+      res.write('{"data":');
+      setTimeout(() => res.socket?.destroy(), 20);
+    });
+    await new Promise<void>((resolve) => resetting.listen(0, "127.0.0.1", resolve));
+    closers.push(() => new Promise<void>((resolve) => { resetting.closeAllConnections(); resetting.close(() => resolve()); }));
+    const base = `127.0.0.1:${(resetting.address() as AddressInfo).port}`;
+    const relay = await credentialRelay({ operator: "test", indexer: `http://${base}/api/v0`, indexerWs: `ws://${base}/api/v0/ws`, node: `http://${base}/rpc`, headers: { project_id: SECRET } });
+    closers.push(() => relay.close());
+    const uncaught: unknown[] = [];
+    const record = (error: unknown) => uncaught.push(error);
+    process.on("uncaughtException", record);
+    try {
+      const ask = () => fetch(relay.indexerHttpUrl, { method: "POST", body: "{}", signal: AbortSignal.timeout(10_000) })
+        .then(async (res) => `${res.status} ${await res.text()}`, (error: Error) => (error.name === "TimeoutError" ? "hung" : "closed"));
+      for (let i = 0; i < 2; i++) {
+        const outcome = await ask();
+        expect(outcome === "closed" || outcome.startsWith("502 test indexer unreachable")).toBe(true);
+        expect(outcome).not.toContain(SECRET);
+      }
+      await new Promise((resolve) => setTimeout(resolve, 50));
+      expect(uncaught).toEqual([]);
+    } finally {
+      process.off("uncaughtException", record);
+    }
+  });
+
   it("tunnels a WebSocket upgrade with the credential header added, bytes both ways", async () => {
     const { up, relay } = await relayed();
     const target = new URL(relay.indexerWsUrl);

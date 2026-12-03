@@ -24,7 +24,7 @@ export interface ProofData {
 
 interface CircuitResult {
   readonly proofData: ProofData;
-  readonly context: { currentQueryContext: { state: runtime.StateValue } };
+  readonly context: runtime.CircuitContext<unknown>;
 }
 
 interface CompiledContract {
@@ -35,7 +35,7 @@ interface CompiledContract {
 export interface UnitModule {
   readonly Contract: new (witnesses: object) => CompiledContract;
   readonly pureCircuits: Record<string, (...args: unknown[]) => bigint>;
-  readonly ledger: (state: runtime.StateValue) => Record<string, unknown>;
+  readonly ledger: (state: runtime.StateValue | runtime.ChargedState) => Record<string, unknown>;
 }
 
 export type Outcome = number | { readonly throws: string };
@@ -161,9 +161,7 @@ export interface PreparedCheck {
   check(): Promise<Record<string, unknown>>;
 }
 
-export async function prepareCheck(unit: string, name: string, witnesses: object, args: readonly unknown[]): Promise<PreparedCheck> {
-  const module = await loadStripped(unit);
-  const { state, address, result: { proofData: data } } = callCircuit(module, name, witnesses, args);
+function preparedCheck(unit: string, name: string, module: UnitModule, state: ledger.ContractState, address: string, data: ProofData, stateful = false): PreparedCheck {
   return {
     data,
     async check() {
@@ -174,11 +172,34 @@ export async function prepareCheck(unit: string, name: string, witnesses: object
       const proven = await tx.prove(withFixtureProof(conductProvider(unit)), ledger.CostModel.initialCostModel());
       const [action, ...rest] = [...(proven.intents?.values() ?? [])].flatMap(intent => intent.actions);
       if (!(action instanceof ledger.ContractCall) || rest.length !== 0) throw new Error("expected exactly one contract call");
-      if (!action.guaranteedTranscript || action.fallibleTranscript) throw new Error("expected one guaranteed transcript");
-      const after = new ledger.QueryContext(state.data, address).runTranscript(action.guaranteedTranscript, ledger.CostModel.initialCostModel());
+      if (!stateful && (!action.guaranteedTranscript || action.fallibleTranscript)) throw new Error("expected one guaranteed transcript");
+      const cost = ledger.CostModel.initialCostModel();
+      let after = new ledger.QueryContext(state.data, address);
+      for (const transcript of [action.guaranteedTranscript, action.fallibleTranscript]) {
+        if (transcript) after = after.runTranscript(transcript, cost);
+      }
       return module.ledger(runtime.StateValue.decode(after.state.state.encode()));
     },
   };
+}
+
+export async function prepareCheck(unit: string, name: string, witnesses: object, args: readonly unknown[]): Promise<PreparedCheck> {
+  const module = await loadStripped(unit);
+  const { state, address, result } = callCircuit(module, name, witnesses, args);
+  return preparedCheck(unit, name, module, state, address, result.proofData);
+}
+
+export async function prepareStatefulCheck(
+  unit: string, name: string, witnesses: object, args: readonly unknown[],
+  state: ledger.ContractState, address: string, coinKey: string,
+): Promise<PreparedCheck> {
+  const module = await loadStripped(unit);
+  const contract = new module.Contract(witnesses);
+  const operationState = ledger.ContractState.deserialize(state.serialize());
+  operationState.setOperation(name, new ledger.ContractOperation());
+  const context = runtime.createCircuitContext(address, coinKey, runtime.StateValue.decode(operationState.data.state.encode()), undefined);
+  const result = contract.circuits[name]!(context, ...args);
+  return preparedCheck(unit, name, module, operationState, address, result.proofData, true);
 }
 
 export async function zkCheck(unit: string, name: string, witnesses: object, args: readonly unknown[]): Promise<Record<string, unknown>> {

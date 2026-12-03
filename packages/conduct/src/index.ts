@@ -39,6 +39,8 @@ export {
 } from "./codec.js";
 export {
   MANDATE_COMMITMENT_DOMAIN,
+  MANDATE_ATOMS_DOMAIN,
+  mandateAtomsCommitment,
   mandateCommitment,
   mandateCommitmentHex,
 } from "./commitment.js";
@@ -85,3 +87,39 @@ export type { GuardHistory, GuardLogHead } from "./log.js";
 export { GuardConfigError, MandateGuard } from "./guard.js";
 export type { GuardConfig, GuardEventSink } from "./guard.js";
 export type { DenialReason, GuardDecision } from "./verdict.js";
+
+export {
+  authorizeConductCheckpoint,
+  CONDUCT_CHAIN_GENESIS_ROOT,
+  CONDUCT_GENESIS_CURSOR,
+  conductChainDigest,
+  conductCheckpointBodyDigest,
+  conductCheckpointDigest,
+  conductCheckpointFollows,
+  conductCheckpointRoot,
+  conductCheckpointSigners,
+  conductCursorsEqual,
+  conductOperatorSigned,
+  conductTrustDigest,
+  conductVerifierKeysDigest,
+  snapshotConductCheckpoint,
+  snapshotConductCursor,
+  snapshotConductLink,
+  snapshotConductSigner,
+  snapshotConductTrust,
+  snapshotConductTrustSchedule,
+  verifyConductCheckpoint,
+  verifyConductCheckpointChain,
+} from "./checkpoint.js";
+export { snapshotBytes, snapshotList, snapshotRecord } from "./snapshot.js";
+export type {
+  ConductCheckpointLink,
+  ConductCheckpointSignature,
+  ConductCheckpointTrust,
+  ConductCheckpointV1,
+  ConductEndedMandate,
+  ConductReplayCursor,
+  ConductSigner,
+  ConductTrustEpoch,
+  ConductTrustSchedule,
+} from "./checkpoint.js";

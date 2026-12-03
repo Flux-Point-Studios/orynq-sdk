@@ -623,7 +623,7 @@ export function stepOpening(circuit, segments, prevRollHex, context) {
   return { witnesses, statement };
 }
 
-function stepCircuit(id, { kind, lengths, cbor, depth }) {
+function stepCircuit(id, { kind, lengths, cbor, depth }, replay = false) {
   const action = actionOf(kind);
   const verdict = stepVerdict(kind);
   if (NON_MEMBERSHIP.includes(verdict)) throw new Error(`${id}: a denial ${verdict} states non-membership and has no step class`);
@@ -702,7 +702,7 @@ function stepCircuit(id, { kind, lengths, cbor, depth }) {
     'assert(verdict != 5 && verdict != 7, "non-membership not provable");',
     'assert(verdict == s.verdict, "verdict mismatch");',
     `assert(verdict == ${verdict}, "recorded decision");`,
-    "conductStep = disclose(s);",
+    replay ? `advance(s, ${action === "payment" ? "amountValue" : "0"}, tsValue, enforcedAtValue);` : "conductStep = disclose(s);",
   );
   out.push(...body.map(line => `  ${line}`), "}", "");
   return out;
@@ -716,12 +716,16 @@ const STEP_PROBES = [
   ["hex_of_bytes", `${vector(64)}, b: Vector<32, Uint<8>>`, "[]", "hexOfBytes(v, b)"],
 ];
 
+const WINDOW_SPLIT_FIELDS = WINDOW_FIELDS.map(name => [name, "Uint<64>"]);
+const struct = (name, fields) => [
+  `export struct ${name} {`, fields.map(([key, type]) => `  ${key}: ${type}`).join(",\n"), "}",
+];
+
 /**
  * The Compact source of the step circuits of every class in classes.json, and the pure probes of their gadgets.
  * @returns {string}
  */
 export function emitSteps() {
-  const struct = (name, fields) => [`export struct ${name} {`, fields.map(([key, type]) => `  ${key}: ${type}`).join(",\n"), "}"];
   const out = [
     "// Generated from templates/guard-event-v1.json and classes.json by scripts/compile-conduct.mjs --write.",
     "pragma language_version 0.23;",
@@ -733,11 +737,30 @@ export function emitSteps() {
     "",
     ...struct("ConductStep", STEP_FIELDS), "export ledger conductStep: ConductStep;", "",
     ...struct("MandateAtoms", ATOM_FIELDS), "",
-    ...struct("WindowSplit", WINDOW_FIELDS.map(name => [name, "Uint<64>"])), "",
+    ...struct("WindowSplit", WINDOW_SPLIT_FIELDS), "",
   ];
   for (const [id, stepClassOf] of Object.entries(CLASSES.steps)) out.push(...stepCircuit(id, stepClassOf));
   for (const [name, parameters, returns, call] of STEP_PROBES) out.push(`export pure circuit ${name}(${parameters}): ${returns} {`, `  return ${call};`, "}", "");
   return out.join("\n");
+}
+
+export const REPLAY_V1_CLASSES = Object.freeze(["st_pa", "st_pd4", "st_ea"]);
+
+/** A bounded, stateful generation that reuses the existing canonical opening and verdict code. */
+export function emitReplayV1() {
+  return [
+    "pragma language_version 0.23;",
+    "import CompactStandardLibrary;",
+    'include "gadgets";',
+    "import ConductGadgets;",
+    'include "verdict_core";',
+    "import ConductVerdict prefix CV_;",
+    ...struct("ConductStep", STEP_FIELDS),
+    ...struct("MandateAtoms", ATOM_FIELDS),
+    ...struct("WindowSplit", WINDOW_SPLIT_FIELDS),
+    'include "state";',
+    ...REPLAY_V1_CLASSES.flatMap(id => stepCircuit(id, CLASSES.steps[id], true)),
+  ].join("\n");
 }
 
 // A mandate DID is did:key:z and 8 to 256 base58 characters.

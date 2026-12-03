@@ -18,7 +18,7 @@ const shipped: string[] = JSON.parse(readFileSync(join(pkg, "package.json"), "ut
 // The copy holds only paths the npm tarball ships, so the script reads nothing a published package lacks.
 function packageCopy(): string {
   const root = mkdtempSync(join(scratch, "pkg-"));
-  for (const path of ["scripts/compile-conduct.mjs", "scripts/conduct", "circuits/conduct"]) {
+  for (const path of ["scripts/compile-conduct.mjs", "scripts/conduct", "circuits/conduct", "onchain/conduct-v1"]) {
     expect(shipped.some(entry => path === entry || path.startsWith(`${entry}/`)), `${path} ships in the npm tarball`).toBe(true);
     cpSync(join(pkg, path), join(root, path), { recursive: true });
   }
@@ -46,6 +46,7 @@ function predicateCopy(): string {
   editPins(root, pins => {
     delete pins.units.openings;
     delete pins.units.steps;
+    delete pins.units.replay;
   });
   return root;
 }
@@ -100,7 +101,7 @@ describe("compile-conduct refusals", () => {
   ])("rejects %s with the usage text", (_label, args) => {
     const result = compile(packageCopy(), args);
     expect(result.status).not.toBe(0);
-    expect(result.stderr).toContain("usage: compile-conduct.mjs --write|--check [--units predicate,openings,steps,mutants,reference | --units bench[:group],...]");
+    expect(result.stderr).toContain("usage: compile-conduct.mjs --write|--check [--units predicate,openings,steps,replay,mutants,reference | --units bench[:group],...]");
   });
 
   it("rejects an unknown unit", () => {
@@ -151,6 +152,10 @@ describe("compile-conduct refusals", () => {
     const sources = (id: string) => readdirSync(join(pkg, "conduct-managed/mutants", id, "source")).sort();
     expect(sources("window_remainder_unchecked")).toEqual(["gadgets.compact", "steps.generated.compact", "verdict_core.compact"]);
     expect(sources("hex_digit_g")).toEqual(["gadgets.compact", "openings.generated.compact"]);
+    expect(sources("replay_start_spend_dropped")).toEqual(["gadgets.compact", "replay.compact", "state.compact", "verdict_core.compact"]);
+    const state = readFileSync(join(pkg, "conduct-managed/mutants/replay_start_spend_dropped/source/state.compact"), "utf8");
+    expect(state).not.toContain("spent = s.spent;");
+    expect(readFileSync(join(pkg, "onchain/conduct-v1/state.compact"), "utf8").replace("  spent = s.spent;\n", "")).toBe(state);
   });
 
   // Each mutant compiles into conduct-managed/mutants/<id>/, so a repeated id would overwrite the earlier mutant.

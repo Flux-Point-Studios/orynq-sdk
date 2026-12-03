@@ -7,6 +7,7 @@ import {
   contractStateOnNode,
   decodeTransaction,
   headerFromRpc,
+  ledgerParametersIn,
   runtimeAfter,
   registryRuntimeAllows,
   registryState,
@@ -71,6 +72,21 @@ export async function assertKnownRuntime(source: MidnightSource, network: Midnig
     if (!allowed) throw new Error(`the ${network} node runs runtime ${specVersion} at block ${best.number + 1}, which registry generation ${generation} does not run there`);
   }
   return specVersion;
+}
+
+// The chain's ledger 9 parameters, which a ledger 9 call is partitioned and its fee checked with,
+// from a block of the node's chain that ran `specVersion`.
+export async function ledger9Parameters(source: MidnightSource, network: MidnightNetwork, specVersion: number): Promise<L9.LedgerParameters> {
+  const read = await source.indexer.ledgerParameters?.();
+  const parameters = read && ledgerParametersIn(Buffer.from(read.parameters, "hex"));
+  if (!read || !(parameters instanceof L9.LedgerParameters)) throw new Error(`the ${network} indexer serves no ledger 9 parameters, and a ledger 9 call is partitioned with the chain's ledger 9 parameters`);
+  const attributed = read.hash.replace(/^0x/, "").toLowerCase();
+  const hash = await source.node.call<string | null>("chain_getBlockHash", [read.height]);
+  const held = typeof hash === "string" ? hash.replace(/^0x/, "").toLowerCase() : null;
+  if (held !== attributed) throw new Error(`the ${network} indexer attributes its ledger parameters to block ${read.height} (${attributed}), which the node ${held ? `holds as ${held}` : "does not hold"}; nothing was prepared`);
+  const ran = await runtimeAt(source, `0x${held}`);
+  if (ran !== specVersion) throw new Error(`the ${network} indexer's ledger parameters come from block ${read.height} (${held}), which ran runtime ${ran}, not ${specVersion}; nothing was prepared`);
+  return parameters;
 }
 
 // Refuses bytes of another ledger than the one `specVersion` executes: no node would include them.

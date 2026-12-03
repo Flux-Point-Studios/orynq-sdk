@@ -130,10 +130,10 @@ export const FIRST_TRACE_SEQ = 3;
  * Enforces the steps through one real guard whose sink appends to a MemoryGuardLog and then to a process-trace run. The
  * prior spend is tracked twice: by the harness's own per-window model and by the guard.
  */
-export async function traceWorld(world: StepWorld, steps: readonly { action: GuardAction; clock?: bigint }[]): Promise<TracedStep[]> {
+export async function traceWorld(world: StepWorld, steps: readonly { action: GuardAction; clock?: bigint }[], firstTraceSeq = FIRST_TRACE_SEQ): Promise<TracedStep[]> {
   const log = new MemoryGuardLog();
   const run = await createTrace({ agentId: "conduct-steps" });
-  run.nextSeq = FIRST_TRACE_SEQ;
+  run.nextSeq = firstTraceSeq;
   const spanId = addSpan(run, { name: "guard" }).id;
   let clock = 0n;
   let traced: Pick<TracedStep, "guardEvent" | "event" | "rollBefore" | "rollAfter"> | undefined;
@@ -163,8 +163,8 @@ export async function traceWorld(world: StepWorld, steps: readonly { action: Gua
   return out;
 }
 
-export const runCase = (c: FixtureCase): Promise<TracedStep[]> =>
-  traceWorld(worldOf(c), c.steps.map(step => ({ action: actionOf(step), ...(step.clock === undefined ? {} : { clock: BigInt(step.clock) }) })));
+export const runCase = (c: FixtureCase, traceStart?: number): Promise<TracedStep[]> =>
+  traceWorld(worldOf(c), c.steps.map(step => ({ action: actionOf(step), ...(step.clock === undefined ? {} : { clock: BigInt(step.clock) }) })), traceStart);
 
 /**
  * An allowed payment at the top of every length, for st_pa_max_d8. No guard log reaches a 20-digit position, so the
