@@ -6,7 +6,7 @@ import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { SINGLETONS, VISIBILITY, checkLayouts, npmInstallFailure, packedSpecs, singletonCopies } from "./post-publish-check.mjs";
+import { SINGLETONS, VISIBILITY, checkLayouts, npmFailure, packedSpecs, platformMismatch, singletonCopies, targetPlatforms } from "./post-publish-check.mjs";
 
 const scratchDirs: string[] = [];
 const scratch = () => {
@@ -39,7 +39,7 @@ describe("npm install failure diagnostics", () => {
       `npm ${prefix} Found: secret-package@1.0.0`,
       `npm ${prefix} A complete log of this run can be found in: /private/npm/_logs/debug.log`,
     ].join("\n");
-    expect(npmInstallFailure({ code: 1, stderr })).toBe(
+    expect(npmFailure({ code: 1, stderr })).toBe(
       "npm install failed (exit=1, npm=ERESOLVE): dependency resolution conflict",
     );
   });
@@ -53,22 +53,72 @@ describe("npm install failure diagnostics", () => {
       `npm error ${"x".repeat(100_000)}`,
       "npm error A complete log of this run can be found in: /private/npm/_logs/debug.log",
     ].join("\n");
-    expect(npmInstallFailure({ code: 1, stderr })).toBe(
+    expect(npmFailure({ code: 1, stderr })).toBe(
       "npm install failed (exit=1, npm=ENOTFOUND, errno=ENOTFOUND, syscall=getaddrinfo): registry hostname lookup failed",
     );
   });
 
   it("retains an HTTP failure status without copying the request URL", () => {
-    expect(npmInstallFailure({ code: 1, stderr: "npm error code E503\nnpm error 503 Service Unavailable - GET https://SECRET@example.invalid/private\n" })).toBe(
+    expect(npmFailure({ code: 1, stderr: "npm error code E503\nnpm error 503 Service Unavailable - GET https://SECRET@example.invalid/private\n" })).toBe(
       "npm install failed (exit=1, npm=E503, http=503)",
     );
   });
 
   it("does not treat unrecognized or malformed text as a structured diagnostic", () => {
-    expect(npmInstallFailure({ code: "SECRET", stderr: "npm error code E404 SECRET\nnpm error syscall getaddrinfo SECRET\nnpm error errno ENOTFOUND SECRET" })).toBe(
+    expect(npmFailure({ code: "SECRET", stderr: "npm error code E404 SECRET\nnpm error syscall getaddrinfo SECRET\nnpm error errno ENOTFOUND SECRET" })).toBe(
       "npm install failed (exit=unavailable, npm=unavailable)",
     );
-    expect(npmInstallFailure({})).toBe("npm install failed (exit=unavailable, npm=unavailable)");
+    expect(npmFailure({})).toBe("npm install failed (exit=unavailable, npm=unavailable)");
+  });
+});
+
+describe("platformMismatch", () => {
+  const linux = { os: "linux", cpu: "x64", libc: "glibc" };
+  const win = { os: "win32", cpu: "x64", libc: null };
+
+  it("names the field that excludes a platform, with npm's allow-list and !-block semantics", () => {
+    expect(platformMismatch({ os: ["win32"] }, linux)).toBe("os win32");
+    expect(platformMismatch({ os: ["win32", "linux"] }, linux)).toBeNull();
+    expect(platformMismatch({ os: ["!linux"] }, linux)).toBe("os !linux");
+    expect(platformMismatch({ os: ["!win32"] }, linux)).toBeNull();
+    expect(platformMismatch({ cpu: ["arm64"] }, linux)).toBe("cpu arm64");
+    expect(platformMismatch({ os: ["linux"], cpu: ["x64", "arm64"] }, linux)).toBeNull();
+    expect(platformMismatch({}, linux)).toBeNull();
+  });
+
+  it("reads a string as a one-value list and accepts a lone \"any\", as npm does", () => {
+    expect(platformMismatch({ os: "win32" }, linux)).toBe("os win32");
+    expect(platformMismatch({ os: "linux" }, linux)).toBeNull();
+    expect(platformMismatch({ os: ["any"], cpu: ["any"] }, linux)).toBeNull();
+  });
+
+  it("checks libc, and refuses a libc requirement on a platform without one", () => {
+    expect(platformMismatch({ libc: ["musl"] }, linux)).toBe("libc musl");
+    expect(platformMismatch({ libc: ["glibc"] }, linux)).toBeNull();
+    expect(platformMismatch({ libc: ["glibc"] }, win)).toBe("libc glibc");
+  });
+
+  it("quotes a value that is not a plain word, so registry text cannot write its own log line", () => {
+    expect(platformMismatch({ os: ["aix\npost-publish-check: ok"] }, linux)).toBe('os "aix\\npost-publish-check: ok"');
+  });
+});
+
+describe("targetPlatforms", () => {
+  const runner = { os: "linux", cpu: "x64", libc: "glibc" };
+
+  it("keeps each runner value a package allows and takes every listed value of a field that excludes it", () => {
+    expect(targetPlatforms({ os: ["win32"] }, runner)).toEqual([{ os: "win32", cpu: "x64", libc: null }]);
+    expect(targetPlatforms({ cpu: ["arm64", "x64"] }, runner)).toEqual([runner]);
+    expect(targetPlatforms({ cpu: ["arm64"] }, runner)).toEqual([{ os: "linux", cpu: "arm64", libc: "glibc" }]);
+    expect(targetPlatforms({ libc: ["musl"] }, runner)).toEqual([{ os: "linux", cpu: "x64", libc: "musl" }]);
+    expect(targetPlatforms({ os: ["darwin", "win32"], cpu: ["arm64"] }, runner)).toEqual([
+      { os: "darwin", cpu: "arm64", libc: null },
+      { os: "win32", cpu: "arm64", libc: null },
+    ]);
+  });
+
+  it("has no target when a field only blocks values and blocks the runner's", () => {
+    expect(targetPlatforms({ os: ["!linux"] }, runner)).toBeNull();
   });
 });
 
@@ -129,6 +179,7 @@ describe("checkLayouts against a registry", () => {
   let staleInstallMetadata = 0;
   let server: Server;
   let url = "";
+  const foreignOs = process.platform === "win32" ? "linux" : "win32";
 
   const publish = (name: string, version: string, files: Record<string, string>) => {
     (packages[name] ??= {})[version] = tarball(files);
@@ -151,6 +202,49 @@ describe("checkLayouts against a registry", () => {
     publish("@f/serve-on-import", "1.0.0", {
       "package.json": manifest("@f/serve-on-import", "1.0.0", { exports: "./i.js" }),
       "i.js": "setInterval(() => {}, 1000);",
+    });
+
+    publish("@f/elsewhere", "1.0.0", {
+      "package.json": manifest("@f/elsewhere", "1.0.0", { exports: "./i.js", os: [foreignOs], dependencies: { "@midnightntwrk/ledger-v8": "^8.1.0" } }),
+      "i.js": 'import "@midnightntwrk/ledger-v8";',
+    });
+    publish("@f/third-only", "1.0.0", { "package.json": manifest("@f/third-only", "1.0.0", { exports: "./i.js", os: ["aix"] }), "i.js": "" });
+    publish("@f/elsewhere-needs-third", "1.0.0", {
+      "package.json": manifest("@f/elsewhere-needs-third", "1.0.0", { exports: "./i.js", os: [foreignOs], dependencies: { "@f/third-only": "1.0.0" } }),
+      "i.js": "",
+    });
+    publish("@f/elsewhere-optional-third", "1.0.0", {
+      "package.json": manifest("@f/elsewhere-optional-third", "1.0.0", { exports: "./i.js", os: [foreignOs], optionalDependencies: { "@f/third-only": "1.0.0" } }),
+      "i.js": "",
+    });
+    publish("@f/two-os-needs-third", "1.0.0", {
+      "package.json": manifest("@f/two-os-needs-third", "1.0.0", { exports: "./i.js", os: ["aix", foreignOs], dependencies: { "@f/third-only": "1.0.0" } }),
+      "i.js": "",
+    });
+    publish("@f/elsewhere-forged", "1.0.0", {
+      "package.json": manifest("@f/elsewhere-forged", "1.0.0", { exports: "./i.js", os: ["x\npost-publish-check: ok"], dependencies: { "@f/third-only": "1.0.0" } }),
+      "i.js": "",
+    });
+    // 1.0.0 fits only this runner. Alone, the foreign package's caret range takes 1.1.0; together, the
+    // optional exact pin, resolved first because npm places root dependencies in name order, makes npm
+    // share 1.0.0, which the foreign package then requires.
+    publish("@f/runner-or-later", "1.0.0", { "package.json": manifest("@f/runner-or-later", "1.0.0", { exports: "./i.js", os: [process.platform] }), "i.js": "" });
+    publish("@f/runner-or-later", "1.1.0", { "package.json": manifest("@f/runner-or-later", "1.1.0", { exports: "./i.js" }), "i.js": "" });
+    publish("@f/elsewhere-caret", "1.0.0", {
+      "package.json": manifest("@f/elsewhere-caret", "1.0.0", { exports: "./i.js", os: [foreignOs], dependencies: { "@f/runner-or-later": "^1.0.0" } }),
+      "i.js": "",
+    });
+    publish("@f/early-pin", "1.0.0", {
+      "package.json": manifest("@f/early-pin", "1.0.0", { exports: "./i.js", optionalDependencies: { "@f/runner-or-later": "1.0.0" } }),
+      "i.js": "",
+    });
+    publish("@f/elsewhere-peer", "1.0.0", {
+      "package.json": manifest("@f/elsewhere-peer", "1.0.0", { exports: "./i.js", os: [foreignOs], peerDependencies: { "@midnightntwrk/ledger-v8": "8.1.0" } }),
+      "i.js": "",
+    });
+    publish("@f/peer-latest", "1.0.0", {
+      "package.json": manifest("@f/peer-latest", "1.0.0", { exports: "./i.js", peerDependencies: { "@midnightntwrk/ledger-v8": "8.1.3" } }),
+      "i.js": "",
     });
 
     server = createServer((req, res) => {
@@ -180,6 +274,9 @@ describe("checkLayouts against a registry", () => {
       if (name === "@f/eventually-visible" && staleInstallMetadata) staleInstallMetadata--;
       res.end(JSON.stringify({ name, "dist-tags": { latest: all.sort().at(-1) }, versions: Object.fromEntries(all.map((v) => [v, meta(v)])) }));
     });
+    // Node closes an idle keep-alive socket after 5 s by default. A test that waits on npm for longer leaves fetch a socket the
+    // server is closing, so the next registry read resets and spends one of the counted visibility attempts.
+    server.keepAliveTimeout = 0;
     await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
     url = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
   });
@@ -257,6 +354,60 @@ describe("checkLayouts against a registry", () => {
       ["@f/serve-on-import@1.0.0"],
       ["@f/cli-only@1.0.0", "@f/serve-on-import@1.0.0"],
     ]);
+  });
+
+  it("installs a package built for another platform with --force, imports it, and keeps it in the combined layout", async () => {
+    expect(await checkLayouts(["@f/elsewhere@1.0.0", "@f/good@1.0.0"], options())).toEqual({
+      problems: [],
+      layouts: [
+        {
+          specs: ["@f/elsewhere@1.0.0"],
+          copies: { "@midnightntwrk/ledger-v8": ["8.1.3"] },
+          forced: [`@f/elsewhere@1.0.0 (os ${foreignOs})`],
+          platforms: [`${foreignOs}/${process.arch}`],
+        },
+        { specs: ["@f/good@1.0.0"], copies: { "@midnightntwrk/ledger-v8": ["8.1.3"] } },
+        {
+          specs: ["@f/elsewhere@1.0.0", "@f/good@1.0.0"],
+          copies: { "@midnightntwrk/ledger-v8": ["8.1.3"] },
+          forced: [`@f/elsewhere@1.0.0 (os ${foreignOs})`],
+          platforms: [`${foreignOs}/${process.arch}`],
+        },
+      ],
+    });
+  });
+
+  it("still refuses a peer conflict that --force let npm install", async () => {
+    // Root-level peers of different exact versions cannot both be met; each package alone installs cleanly.
+    const { problems } = await checkLayouts(["@f/elsewhere-peer@1.0.0", "@f/peer-latest@1.0.0"], options());
+    expect(problems).toEqual(["@f/elsewhere-peer@1.0.0 + @f/peer-latest@1.0.0: npm ls failed (exit=1, npm=ELSPROBLEMS)"]);
+  });
+
+  it("refuses a package for another platform whose required dependency cannot install on that platform", async () => {
+    // --force turns off npm's platform check for the whole tree, and npm ls does not check platforms.
+    const { problems } = await checkLayouts(["@f/elsewhere-needs-third@1.0.0"], options());
+    expect(problems).toEqual([`@f/elsewhere-needs-third@1.0.0: @f/third-only@1.0.0 cannot install on ${foreignOs}/${process.arch}: os aix`]);
+  });
+
+  it("checks every platform a package names, not only the first", async () => {
+    const { problems } = await checkLayouts(["@f/two-os-needs-third@1.0.0"], options());
+    expect(problems).toEqual([`@f/two-os-needs-third@1.0.0: @f/third-only@1.0.0 cannot install on ${foreignOs}/${process.arch}: os aix`]);
+  });
+
+  it("checks the combined layout on the foreign platform, where packages that each fit alone can share a dependency that does not", async () => {
+    const { problems } = await checkLayouts(["@f/elsewhere-caret@1.0.0", "@f/early-pin@1.0.0"], options());
+    expect(problems).toEqual([
+      `@f/elsewhere-caret@1.0.0 + @f/early-pin@1.0.0: @f/runner-or-later@1.0.0 cannot install on ${foreignOs}/${process.arch}: os ${process.platform}`,
+    ]);
+  });
+
+  it("quotes a platform name taken from the registry in its report", async () => {
+    const { problems } = await checkLayouts(["@f/elsewhere-forged@1.0.0"], options());
+    expect(problems).toEqual([`@f/elsewhere-forged@1.0.0: @f/third-only@1.0.0 cannot install on "x\\npost-publish-check: ok"/${process.arch}: os aix`]);
+  });
+
+  it("accepts the same dependency as optional, which npm skips on a platform it does not fit", async () => {
+    expect((await checkLayouts(["@f/elsewhere-optional-third@1.0.0"], options())).problems).toEqual([]);
   });
 
   it("removes every probe project it installed", async () => {
