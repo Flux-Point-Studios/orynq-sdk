@@ -3,7 +3,7 @@ import { ed25519 } from "@noble/curves/ed25519.js";
 import { describe, expect, it, vi } from "vitest";
 import {
   CONDUCT_CHAIN_GENESIS_ROOT, CONDUCT_GENESIS_CURSOR, conductChainDigest, conductCheckpointBodyDigest, conductCheckpointDigest, conductCheckpointRoot, conductCheckpointSigners,
-  snapshotConductTrustSchedule, verifyConductCheckpointChain, type ConductCheckpointLink, type ConductCheckpointTrust, type ConductCheckpointV1,
+  snapshotConductTrustSchedule, verifyConductCheckpoint, verifyConductCheckpointChain, type ConductCheckpointLink, type ConductCheckpointTrust, type ConductCheckpointV1,
   type ConductTrustSchedule,
 } from "../src/index.js";
 
@@ -131,6 +131,23 @@ describe("trust schedule: each epoch serves its own mandates, and a rotation end
       expect(verifyConductCheckpointChain(honest, schedule)).toBe(true);
       expect(verifyConductCheckpointChain(honest.slice(0, 2), schedule)).toBe(false);
       expect(verifyConductCheckpointChain(honest.slice(0, 1), schedule)).toBe(false);
+    });
+
+    it("verifies a single link only for a mandate of the current epoch: every link of an ended mandate, past its tip, forked at it or its own, is refused", () => {
+      const h3 = next(h2);
+      expect(verifyConductCheckpoint(h3, schedule, retired(h3, [1, 2]).endorsements, h2)).toBe(false);
+      expect(verifyConductCheckpoint(h3, schedule, quorum(h3, P1), h2)).toBe(false);
+      expect(verifyConductCheckpoint(h2, schedule, quorum(h2, P1), h1)).toBe(false);
+      const fork = next(h1, 999n);
+      expect(verifyConductCheckpoint(fork, schedule, retired(fork, [1, 2]).endorsements, h1)).toBe(false);
+      expect(verifyConductCheckpoint(h2, schedule, honest[2]!.endorsements, h1)).toBe(false);
+      expect(verifyConductCheckpoint(h0, schedule, honest[0]!.endorsements, null)).toBe(false);
+      const [n0, n1] = chainOf(N, 2) as [ConductCheckpointV1, ConductCheckpointV1];
+      expect(verifyConductCheckpoint(n0, schedule, quorum(n0, P1), null)).toBe(true);
+      expect(verifyConductCheckpoint(n1, schedule, quorum(n1, P1), n0)).toBe(true);
+      expect(verifyConductCheckpoint(n1, schedule, quorum(n1, P0), n0)).toBe(false);
+      const [stray] = chainOf("99".repeat(32), 1) as [ConductCheckpointV1];
+      expect(verifyConductCheckpoint(stray, schedule, quorum(stray, P1), null)).toBe(false);
     });
 
     it("refuses a retired roster's extension past the tip, by K1+K2 and by K0+K2", () => {

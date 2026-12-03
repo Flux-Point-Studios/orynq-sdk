@@ -272,7 +272,7 @@ describe("an endorser signs a replay checkpoint only when the deployment's initi
     const outsider = { ...endorsers()[0]!, publicKey: keyOf(9).publicKey };
     await expect(endorse(build, outsider, c1, evidence(first))).rejects.toThrow(/roster/);
     const following = await quorumOf(c2, second, link1);
-    expect(verifyConductCheckpoint(c2, trust, following.endorsements, c1)).toBe(true);
+    expect(verifyConductCheckpoint(c2, scheduleOf(world.mandate, trust), following.endorsements, c1)).toBe(true);
   });
 
   it("claims before it signs, signs one endorsement digest per height, and refuses a signer that returns no valid signature", async () => {
