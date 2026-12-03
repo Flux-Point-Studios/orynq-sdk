@@ -1,5 +1,14 @@
 # @fluxpointstudios/orynq-sdk-quickstart
 
+## 0.4.4
+
+### Patch Changes
+
+- Updated dependencies [e195fa5]
+- Updated dependencies [2f9aff4]
+  - @fluxpointstudios/orynq-sdk-anchors-materios@0.7.1
+  - @fluxpointstudios/orynq-sdk-process-trace@0.4.1
+
 ## 0.4.3
 
 ### Patch Changes

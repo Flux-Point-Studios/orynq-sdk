@@ -1,5 +1,143 @@
 # @fluxpointstudios/poi-sdk-midnight-prover
 
+## 0.5.0
+
+### Minor Changes
+
+- 1f17223: Depend on ledger 8 as `@midnightntwrk/ledger-v8` 8.1.3 instead of
+  `@midnight-ntwrk/ledger-v8`, the scope Midnight's wallet-sdk 2.0.0 depends on,
+  so that one ledger 8 module serves the anchors packages and the wallet. The
+  published package is the same code as `@midnight-ntwrk/ledger-v8` 8.1.3: the
+  two tarballs differ only in the `name` field of `package.json`.
+
+  This breaks consumers that pass ledger 8 objects in. Both packages take and
+  return ledger 8 objects: contract states, transactions, operations and
+  parameters. For example, midnight-prover's `buildProofCall`, the on-chain
+  proof builders and `post` take them, as do anchors-midnight's
+  `unprovenRegistryCall` and `registryState`. An object made by the other scope's
+  module is a different class, so it is refused (for example, "expected
+  instance of ContractOperation"). Consumers must import ledger 8 from
+  `@midnightntwrk/ledger-v8` 8.1.3.
+
+  The ZKIR prover devDependency and dependency move to `@midnightntwrk/zkir-v2`
+  2.2.0, the version wallet-sdk 2.0.0 pins.
+
+### Patch Changes
+
+- 8e0589e: Add experimental conduct checkpoint chains with Ed25519 quorum endorsements and a Compact replay profile for synthetic conduct checkpoints. A mandate's checkpoints form one chain: each binds its height, predecessor root and start and end replay cursors, the first starts at a fixed genesis cursor and every later one at its predecessor's end, so spend carries across checkpoints. Endorsements bind the chain position, the context and the quorum policy, whose threshold must exceed half the roster; verification counts distinct valid roster signatures. A chain is verified under a trust schedule (`[{ trust, mandates, ended }]`: roster eras in rotation order, the last current, each serving its own mandates and naming each one's operator key, each ended era pinning every mandate's tip as `{ height, chainDigest }` or `null`; no policy and no mandate in two epochs), under the policy of the one epoch serving its mandate. A mandate never outlives its roster: endorsers sign only for the current epoch's mandates, so a rotation ends the outgoing epoch's mandates, whose history verifies under their own epoch only as exactly the pinned chain (`conductChainDigest` over every body), so a retired roster can neither extend, fork nor replace it. Operator keys are checked as curve points only where used. `verifyConductCheckpoint` verifies one link under the same schedule, and only for a mandate of its current epoch. Every public function copies its arguments once at the entry (`snapshotConductCheckpoint`, `snapshotConductTrust`, `snapshotConductTrustSchedule`, `snapshotConductLink`, mandates re-decoded from their own encoding) and reads only the copies, refusing a missing or extra field. Each checkpoint is authorized by its mandate's operator: `authorizeConductCheckpoint` refuses an operator key that is no curve point before recording anything, then signs the checkpoint's body digest (every field but the endorsements) and records one body per mandate and height. `endorseReplayCheckpoint`, exported from `@fluxpointstudios/orynq-sdk-midnight-prover/conduct-replay`, copies every argument once at the entry and signs only for a mandate of the current epoch of the endorser's pinned trust schedule, under that epoch's policy and with its operator key for the mandate, when the finalized deploy transaction is of the checkpoint's network and its initial state equals byte for byte what the pinned constructor deploys for the checkpoint (the deploy transaction and the current state each read with the ledger its own header tag names) (`replayDeployState`, with a maintenance authority that can sign nothing), the current state holds the completed replay at the checkpoint's end with no maintenance update applied, the predecessor carries a quorum under the current policy, and the mandate and pinned verifier keys match; it records the checkpoint's body digest per mandate and height before it signs, and re-signs only that body. An operator that signs two bodies at one position can stall its own chain there. The replay deploys from a start cursor and carries prior spend between payment approvals, refusals, and egress in a bounded ledger checkpoint. Production checkpoint issuance, observation, and network integration are separate.
+- ebb19e3: Prototype conduct circuits ship as Compact sources under `circuits/conduct`,
+  with `scripts/compile-conduct.mjs`, which rebuilds them from the published
+  files and checks their pins. They hold the conduct verdict, and openings in
+  exact-length classes of process-trace guard events, generated from one
+  guard-event template, and of conduct mandate CBOR in the codec's layout, both
+  emitted through `scripts/conduct/template.mjs`.
+  Their tests ship under `tests/conduct` and run inside the workspace, which
+  holds the conduct fixtures they read, through `vitest.conduct.config.mts`. The
+  package entry does not export the circuits. They are undeployed and their ABI
+  is unfrozen. The new `build:conduct` script compiles them and requires the
+  committed generated circuits and pins to reproduce.
+  `circuits/conduct/reference` holds PoAC's archived verdict core, which ships
+  only as the tests' explicit-time oracle and is never deployed.
+- 17af654: The repository's conduct measurement tool, `bench/conduct/measure.mjs`, which
+  the package does not ship, keys and proves circuits up to k=17. It still
+  refuses a circuit whose parameters are absent, any k above 17, an `--out`
+  inside the repository, a parameter source that could download and a parameter
+  file that differs from the installer's pin, and it records the reason each
+  circuit it leaves out is unmeasured.
+
+  `circuits/conduct/README.md` records the first keys and natively verified
+  proofs of `check_verdict` (k=10), `m_step` (k=15), the bench circuit
+  `b_allowlist_d4` (k=15) and the nine step circuits at k=17 (`st_pa`, `st_pd1`
+  to `st_pd4`, `st_ea`, `st_ed1`, `st_ed2` and `st_ed6`), each on a synthetic
+  in-class witness: three proofs verified, and four bit flips and a zeroed proof
+  refused. The sizes and timings are evidence of one host, not pins, and no key
+  or proof ships. `st_pa_max_d8` (k=18) and every other circuit at k=18 or 19
+  still have no key or proof. A verified proof shows that the proof system
+  accepts the statement for that witness; the circuits stay undeployed
+  prototypes without a frozen ABI, and every assumption and non-claim the README
+  lists stands, among them the stated prior spend, chain continuity, the
+  authenticity of inputs and roots, and any cumulative claim.
+
+- f893eec: The prototype conduct circuits' mutant registry (`circuits/conduct/mutants.json`,
+  shipped with the tests under `tests/conduct`) gains
+  `r8_rewire_kind_mode_conditions`, which swaps the conditions of the action-kind
+  and egress-mode asserts, under a new refusal-only category: the compiled
+  constraints must find no differing case in a stratified sample. `pins.json`
+  carries the new hash of `mutants.json`. The circuits and their pinned ZKIR are
+  unchanged.
+- eb9cdd7: The prototype conduct circuits under `circuits/conduct` gain a `steps` unit:
+  `steps.generated.compact`, generated like the openings from the guard-event
+  template and `classes.json`, holds one `st_*` circuit per step class. For one
+  guard event a step circuit ties the decision the guard recorded to the conduct
+  verdict over the event's own opened action, the mandate atoms under the
+  commitment K it discloses, an allowlist path computed in the circuit and a
+  stated prior spend, with the action digest recomputed from the action bytes.
+  A denial for a party on no list has no class and is refused, never proven.
+  `gadgets.compact` gains the path, window and byte-hex gadgets the steps read;
+  the opening circuits' pinned ZKIR is unchanged. `scripts/compile-conduct.mjs`
+  builds and pins the new unit, and `scripts/conduct/bench.mjs` writes the
+  measurement circuits of the repository's `bench/conduct`, which the package
+  does not ship. The circuits stay undeployed, unexported from the package entry
+  and without a frozen ABI. No key or proof of a step circuit ships. A step
+  leaves five things assumed: the stated prior spend, chain continuity, the
+  authenticity of any root, that K is a mandate's (which rests on a separately
+  verified mandate opening that discloses the same K), and that the allowlist
+  fits the class's depth and the event a compiled class.
+- 0b7a82b: The conduct replay deploys and proves under ledger 9: a ledger 9 rehearsal
+  deploys the keyed replay build, applies its steps with real k=17 proofs on a
+  local ledger 9 state and refuses a replayed call.
+- 2f9aff4: Verifiers read their input once and fail closed on more malformed input.
+
+  core: `verifyMerkleProof()` copies the proof's index and siblings as it
+  validates them and walks the copy, so a getter or proxy cannot be validated as
+  one index or path and walked as another.
+
+  process-trace: `addEvent()` copies its event when it is called, so the event
+  recorded is the one passed, whatever the caller does with the object while
+  earlier appends finish; an event holding a circular reference is refused. A
+  run's append queue is kept on the run under a `Symbol.for()` key (a
+  non-enumerable property), so the ESM and CJS builds loaded into one process
+  append to a run one at a time instead of interleaving sequence numbers.
+  `verifyRollingHash()` resolves to `false` instead of throwing for events that
+  are not an array, a sparse array, an event that cannot be hashed (a cycle, a
+  bigint) and an expected hash that is not a string. `buildSpanMerkleTree()`
+  takes an optional `{ afterItems }` callback, awaited after each span and tree
+  node, with which a caller can yield to the event loop; the tree is unchanged.
+
+  anchors-cardano: `verifyAnchor` with `fetchBundle` yields to the event loop
+  every 2,048 events, spans and Merkle nodes while it recomputes a fetched
+  bundle. A document at the 8 MiB cap still costs on the order of 10 to 20 s of
+  CPU time (about 300,000 empty spans or 600,000 bare events), but timers, I/O
+  and other requests are now served meanwhile; the JSON parse, the ID uniqueness
+  check, sorting and the root hash remain uninterrupted stretches of up to about
+  a second each. Lower `maxBundleBytes` or verify in a worker where that matters.
+
+  midnight-prover: `SelectiveDisclosureProver.verifyDisclosure()` reads the
+  proof's public inputs, bytes and disclosed data once at entry and uses those
+  values for the proof ID, the Merkle root comparison and the Merkle path, so a
+  proof whose public inputs change between reads cannot pass the
+  `expectedMerkleRoot` comparison with one root and be verified against another.
+  A proof whose `disclosedSpan` or `disclosedEvents` is `null` now yields an
+  invalid result instead of a rejected promise.
+
+- Updated dependencies [1f17223]
+- Updated dependencies [2dc979e]
+- Updated dependencies [4c31e6a]
+- Updated dependencies [f0506aa]
+- Updated dependencies [08dad6a]
+- Updated dependencies [5b3e59e]
+- Updated dependencies [88965ad]
+- Updated dependencies [8e0589e]
+- Updated dependencies [1f17223]
+- Updated dependencies [709a96c]
+- Updated dependencies [2f9aff4]
+  - @fluxpointstudios/orynq-sdk-anchors-midnight@0.5.0
+  - @fluxpointstudios/orynq-sdk-core@0.5.0
+  - @fluxpointstudios/orynq-sdk-conduct@0.1.1
+  - @fluxpointstudios/orynq-sdk-process-trace@0.4.1
+  - @fluxpointstudios/orynq-sdk-anchors-cardano@0.5.2
+  - @fluxpointstudios/orynq-sdk-attestor@0.2.1
+
 ## 0.4.0
 
 ### Minor Changes

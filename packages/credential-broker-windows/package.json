@@ -1,6 +1,6 @@
 {
   "name": "@fluxpointstudios/orynq-sdk-credential-broker-windows",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Windows host for the orynq credential broker: Rust named-pipe frontend with impersonation-derived caller identity, owner-pinned client, and TPM-sealed executor identity",
   "type": "module",
   "main": "./dist/index.cjs",

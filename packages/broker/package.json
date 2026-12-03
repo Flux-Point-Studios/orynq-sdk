@@ -1,6 +1,6 @@
 {
   "name": "@fluxpointstudios/orynq-sdk-broker",
-  "version": "0.0.0",
+  "version": "0.0.1",
   "private": true,
   "description": "Orynq credential broker: agents use credentials they never see, released only for requests that verify against an issued conduct mandate",
   "type": "module",
