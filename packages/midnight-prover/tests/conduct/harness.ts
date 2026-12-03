@@ -10,7 +10,7 @@ import { withFixtureProof } from "../fixture-prover.js";
 
 const managed = resolve(import.meta.dirname, "../../conduct-managed");
 const circuits = resolve(import.meta.dirname, "../../circuits/conduct");
-const ASSERT_CALL = "__compactRuntime.assert(";
+export const ASSERT_CALL = "__compactRuntime.assert(";
 export const CAST_FAILED = "cast from Field or Uint value to smaller Uint value failed";
 // compactc's runtime check of a narrowing cast, which the ZKIR holds as a bit bound.
 const NARROWING_CAST = new RegExp(String.raw`if \((\w+) > \d+n\) \{\s*throw new __compactRuntime\.CompactError\('[^']*: ${CAST_FAILED}: ' \+ \1 \+ ' is greater than \d+'\);\s*\}`, "g");
@@ -189,9 +189,10 @@ export async function prepareCheck(unit: string, name: string, witnesses: object
   return preparedCheck(unit, name, module, state, address, result.proofData);
 }
 
+/** As prepareCheck, on `state`; the transcript is `unit`'s, and the ZKIR that checks it `circuits`'. */
 export async function prepareStatefulCheck(
   unit: string, name: string, witnesses: object, args: readonly unknown[],
-  state: ledger.ContractState, address: string, coinKey: string,
+  state: ledger.ContractState, address: string, coinKey: string, circuits = unit,
 ): Promise<PreparedCheck> {
   const module = await loadStripped(unit);
   const contract = new module.Contract(witnesses);
@@ -199,7 +200,7 @@ export async function prepareStatefulCheck(
   operationState.setOperation(name, new ledger.ContractOperation());
   const context = runtime.createCircuitContext(address, coinKey, runtime.StateValue.decode(operationState.data.state.encode()), undefined);
   const result = contract.circuits[name]!(context, ...args);
-  return preparedCheck(unit, name, module, operationState, address, result.proofData, true);
+  return preparedCheck(circuits, name, module, operationState, address, result.proofData, true);
 }
 
 export async function zkCheck(unit: string, name: string, witnesses: object, args: readonly unknown[]): Promise<Record<string, unknown>> {

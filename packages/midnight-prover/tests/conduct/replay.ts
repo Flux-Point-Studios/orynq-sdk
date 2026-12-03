@@ -68,14 +68,31 @@ export async function deployState(state: L8.ContractState | L9.ContractState, un
       current = next;
       return ledgerOf(next);
     },
-    async zk(o: StepOpening, claim = {}) {
+    // `prover` writes the step's transcript and `circuits`' ZKIR checks it; both are the deployment's unit unless named.
+    async zk(o: StepOpening, claim = {}, prover = unit, circuits = prover) {
       const asLedger8 = new L8.ContractState();
       asLedger8.data = new L8.ChargedState(L8.StateValue.decode(current.data.state.encode() as never));
-      return (await prepareStatefulCheck(unit, o.circuit, stepWitnessFunctions(o.witnesses), [{ ...o.statement, ...claim }], asLedger8, address, coin)).check();
+      return (await prepareStatefulCheck(prover, o.circuit, stepWitnessFunctions(o.witnesses), [{ ...o.statement, ...claim }], asLedger8, address, coin, circuits)).check();
     },
   };
 }
 export type ReplayDeployment = Awaited<ReturnType<typeof deployState>>;
+
+/**
+ * The ledger state `unit`'s constructor writes when called directly for a genesis checkpoint of `atoms` that pins `roots`
+ * behind a size of `count`, on `ledgerVersion`. replayDeployState refuses any size but its number of targets before the
+ * constructor runs.
+ */
+export async function constructedReplay(ledgerVersion: ReplayLedger, unit: string, atoms: Uint8Array, roots: readonly Uint8Array[], count: bigint): Promise<L9.ContractState> {
+  const { Contract } = await loadUnit(unit) as unknown as ReplayContract;
+  const { traceRoot, ...counters } = CONDUCT_GENESIS_CURSOR;
+  const constructed = new Contract(stepWitnessFunctions({})).initialState(runtime.createConstructorContext(undefined, "00".repeat(32)), atoms, 0n,
+    Buffer.from(CONDUCT_CHAIN_GENESIS_ROOT, "hex"), { traceRoot: Buffer.from(traceRoot, "hex"), ...counters }, roots, count);
+  const lib = LEDGERS[ledgerVersion];
+  const state = new lib.ContractState();
+  state.data = new lib.ChargedState(lib.StateValue.decode(constructed.currentContractState.data.state.encode() as never));
+  return state;
+}
 
 /** A local deployment, on Ledger 8 unless named, of the deploy state `replayDeployState` makes for `checkpoint` from `unit`. */
 export async function deployReplay(checkpoint: ReplayCheckpoint, unit = "replay", ledgerVersion: ReplayLedger = 8): Promise<ReplayDeployment> {

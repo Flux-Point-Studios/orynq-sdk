@@ -1,15 +1,15 @@
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
-import * as runtime from "@midnight-ntwrk/compact-runtime";
+import { isDeepStrictEqual } from "node:util";
 import { CONDUCT_CHAIN_GENESIS_ROOT, CONDUCT_GENESIS_CURSOR, mandateCommitmentHex, type ConductReplayCursor } from "@fluxpointstudios/orynq-sdk-conduct";
 import { describe, expect, it } from "vitest";
-import { replayCursor, replayDeployState, type ReplayCheckpoint, type ReplayContract } from "../../src/conduct-replay.js";
+import { replayCursor, replayDeployState, type ReplayCheckpoint } from "../../src/conduct-replay.js";
 import { endorse, endorsersFor, PINNED_KEYS, readOf } from "./endorsing.js";
-import { loadUnit } from "./harness.js";
+import { ASSERT_CALL, generatedSource, loadUnit } from "./harness.js";
 import {
-  deployReplay, deployState, genesisCheckpoint, REPLAY_MUTANTS, replayBuild, tracedPayments, withFieldsOf, type RecordedPayment, type ReplayDeployment,
+  constructedReplay, deployReplay, deployState, genesisCheckpoint, REPLAY_MUTANTS, replayBuild, tracedPayments, withFieldsOf, type RecordedPayment, type ReplayDeployment,
 } from "./replay.js";
-import { runCase, STEP_FIXTURE, stepOpeningOf, stepWitnessFunctions, worldOf, type StepOpening } from "./steps.js";
+import { runCase, STEP_FIXTURE, stepOpeningOf, worldOf, type StepOpening } from "./steps.js";
 
 const cumulative = STEP_FIXTURE.cases.find(c => c.name === "cumulative")!;
 // Cap 9 in windows of 4 s.
@@ -141,8 +141,12 @@ const CASES: Readonly<Record<string, Judged>> = {
     },
   },
   "an approval after a denial in the same window, at the spend before the denial": {
-    kills: ["replay_charge_on_denial"], expected: "accepted",
+    kills: [], expected: "accepted",
     poise: async unit => inOneCheckpoint(unit, await fixtureOpenings("denied consumes nothing")),
+  },
+  "a denial in a window that holds spend, which charges nothing": {
+    kills: ["replay_charge_on_denial"], expected: "accepted",
+    poise: async unit => inOneCheckpoint(unit, (await fixtureOpenings("denied consumes nothing")).slice(0, 2)),
   },
   "an approval in a later window, at a fresh spend": {
     kills: ["replay_window_reset_never"], expected: "accepted",
@@ -152,14 +156,10 @@ const CASES: Readonly<Record<string, Judged>> = {
 
 const COUNT_REFUSED = /checkpoint size outside replay profile/;
 // The replay constructor's judgment of a genesis checkpoint pinning three roots behind a size of `count`: "constructed",
-// or its refusal. replayDeployState refuses any other size before the constructor runs, so this calls it directly.
+// or its refusal.
 async function construction(unit: string, count: bigint): Promise<string> {
-  const { Contract } = await loadUnit(unit) as unknown as ReplayContract;
-  const { traceRoot, ...counters } = CONDUCT_GENESIS_CURSOR;
-  const roots = [1, 2, 3].map(n => new Uint8Array(32).fill(n));
   try {
-    new Contract(stepWitnessFunctions({})).initialState(runtime.createConstructorContext(undefined, "00".repeat(32)), new Uint8Array(32), 0n,
-      Buffer.from(CONDUCT_CHAIN_GENESIS_ROOT, "hex"), { traceRoot: Buffer.from(traceRoot, "hex"), ...counters }, roots, count);
+    await constructedReplay(8, unit, new Uint8Array(32), [1, 2, 3].map(n => new Uint8Array(32).fill(n)), count);
     return "constructed";
   } catch (error) {
     if (error instanceof Error && error.name === "CompactError") return error.message;
@@ -186,19 +186,23 @@ const ENDORSER_KILLS = ["replay_sealed_start_dropped"];
 // The replay mutants whose kill is the constructor's refusal of a checkpoint size, with the size.
 const CONSTRUCTOR_KILLS: Readonly<Record<string, number>> = { replay_count_empty: 0, replay_count_unbounded: 4 };
 
-// The JS judgment of the last step: "accepted", or the message of the contract's refusal. Any other error, such as a
-// unit that is not compiled, propagates.
-async function judgment(unit: string, c: Judged): Promise<string> {
+/** The JS judgment of a case's last step: the ledger it writes, or the message of the contract's refusal. */
+type Outcome = { readonly ledger: Record<string, unknown> } | { readonly refusal: string };
+
+// The JS judgment of the last step. Any other error, such as a unit that is not compiled, propagates.
+async function judgment(unit: string, c: Judged): Promise<Outcome> {
   try {
     const { deployment, last } = await c.poise(unit);
-    deployment.js(last);
-    return "accepted";
+    return { ledger: deployment.js(last) };
   } catch (error) {
-    if (error instanceof Error && error.name === "CompactError") return error.message;
+    if (error instanceof Error && error.name === "CompactError") return { refusal: error.message };
     throw error;
   }
 }
-const asExpected = (c: Judged, outcome: string) => (c.expected === "accepted" ? outcome === "accepted" : c.expected.test(outcome));
+const asExpected = (c: Judged, o: Outcome) => (c.expected === "accepted" ? "ledger" in o : "refusal" in o && c.expected.test(o.refusal));
+// A mutant is killed when it accepts what the unit refuses, refuses what the unit accepts, or writes another ledger.
+const killed = (control: Outcome, mutant: Outcome) =>
+  "ledger" in control !== "ledger" in mutant || ("ledger" in control && "ledger" in mutant && !isDeepStrictEqual(control.ledger, mutant.ledger));
 
 interface Mutant { readonly id: string; readonly file: string; readonly unit?: string; readonly zkir?: true; readonly find: string }
 const MUTANTS: readonly Mutant[] = JSON.parse(readFileSync(resolve(import.meta.dirname, "../../circuits/conduct/mutants.json"), "utf8"));
@@ -206,20 +210,59 @@ const STATE = readFileSync(resolve(import.meta.dirname, "../../onchain/conduct-v
 // The span of state.compact a replay mutant edits; compile-conduct.mjs requires its find text to occur there exactly once.
 const editOf = (m: Mutant) => ({ from: STATE.indexOf(m.find), to: STATE.indexOf(m.find) + m.find.length });
 const STATE_MUTANTS = MUTANTS.filter(m => m.unit === "replay" && m.file === "state.compact");
-// Every check the replay contract makes: an assert, or a gadget call whose only effect is its asserts.
-const CHECKS = STATE.split("\n").flatMap((text, i, lines) => {
-  const from = lines.slice(0, i).join("\n").length + (i === 0 ? 0 : 1);
-  return /^\s*\w+\(.*\);$/.test(text) ? [{ line: i + 1, text: text.trim(), from, to: from + text.length }] : [];
+// The checks the compiled replay makes in `advance` and in its constructor: each generated assert, and each call of a
+// generated circuit that asserts, itself or through a callee. compactc writes a circuit `name` as the method `_name_<n>`
+// and its constructor into `initialState`; the methods of the contract class are indented by two spaces.
+function compiledChecks(js: string): { readonly count: number; readonly gadgets: readonly string[] } {
+  const starts = [...js.matchAll(/^ {2}(?:get )?([A-Za-z_$][\w$]*)\(/gm)];
+  const bodies = new Map<string, string>();
+  starts.forEach((m, i) => bodies.set(m[1]!, (bodies.get(m[1]!) ?? "") + js.slice(m.index, starts[i + 1]?.index ?? js.length)));
+  const calls = (body: string) => [...body.matchAll(/this\.(_\w+)\(/g)].map(m => m[1]!);
+  const known = new Map<string, boolean>();
+  const asserting = (name: string): boolean => {
+    if (!known.has(name)) {
+      known.set(name, false);
+      const body = bodies.get(name) ?? "";
+      known.set(name, body.includes(ASSERT_CALL) || calls(body).some(asserting));
+    }
+    return known.get(name)!;
+  };
+  const sites = ["_advance_0", "initialState"].map(name => {
+    const body = bodies.get(name);
+    if (body === undefined) throw new Error(`the compiled replay has no ${name}`);
+    return body;
+  });
+  const gadgetCalls = sites.flatMap(calls).filter(callee => asserting(callee));
+  return {
+    count: sites.reduce((n, body) => n + body.split(ASSERT_CALL).length - 1, 0) + gadgetCalls.length,
+    gadgets: [...new Set(gadgetCalls.map(callee => callee.replace(/^_(\w+)_\d+$/, "$1")))],
+  };
+}
+const COMPILED = compiledChecks(generatedSource("replay"));
+// Every check of state.compact: each assert and each call of an asserting circuit, whatever its spacing or whether its
+// result is bound, up to the end of its statement. Comments are blanked so that offsets still index STATE.
+const CODE = STATE.replace(/\/\/[^\n]*|\/\*[\s\S]*?\*\//g, comment => " ".repeat(comment.length));
+const CHECKS = [...CODE.matchAll(new RegExp(String.raw`\b(?:${["assert", ...COMPILED.gadgets].join("|")})\s*\(`, "g"))].map(m => {
+  const to = CODE.indexOf(";", m.index) + 1;
+  return { line: STATE.slice(0, m.index).split("\n").length, text: STATE.slice(m.index, to).replace(/\s+/g, " "), from: m.index, to };
 });
 
-// The ZKIR judgment of the last step: "accepted", or "refused" where the compiled constraints fail. The earlier steps run
-// in the unit's JS.
-async function zkJudgment(unit: string, c: Judged): Promise<string> {
-  const { deployment, last } = await c.poise(unit);
-  return deployment.zk(last).then(() => "accepted", (error: Error) => {
-    if (/Failed direct assertion/.test(error.message)) return "refused";
+// How a check refuses a transcript: a constraint fails, or the transcript's public inputs are not the ones the circuit computes.
+const ZKIR_REFUSAL = /Failed direct assertion|Public transcript input mismatch/;
+// The verdict of `circuits`' ZKIR on the transcript `prover` writes for a case's last step, from the state the unit's JS
+// reaches before it: "accepted" or "refused".
+async function zkVerdict(c: Judged, prover: string, circuits: string): Promise<string> {
+  const { deployment, last } = await c.poise("replay");
+  return deployment.zk(last, {}, prover, circuits).then(() => "accepted", (error: Error) => {
+    if (ZKIR_REFUSAL.test(error.message)) return "refused";
     throw error;
   });
+}
+// A mutant is killed at ZKIR when its constraints and the unit's disagree on the transcript the unit or the mutant writes
+// for the same step from the same state, so no JS of the mutant's decides the kill.
+async function killedAtZkir(c: Judged, mutant: string, circuits = mutant): Promise<boolean> {
+  for (const prover of ["replay", mutant]) if (await zkVerdict(c, prover, "replay") !== await zkVerdict(c, prover, circuits)) return true;
+  return false;
 }
 const ZKIR_KILLS = Object.entries(CASES).flatMap(([label, c]) => c.kills.filter(id => MUTANTS.find(m => m.id === id)?.zkir).map(id => [id, label, c] as const));
 
@@ -243,7 +286,7 @@ describe("the replay refuses every step that does not continue its checkpoint an
 
 describe("the replay discrimination mutants are killed, with the compiled unit as the control in the same test", () => {
   it("registers a mutant that drops or weakens each check of the replay contract", () => {
-    expect(CHECKS.filter(c => c.text.startsWith("assert(")).length).toBe(STATE.split("assert(").length - 1);
+    expect(CHECKS.length, "checks found in state.compact against the compiled replay's").toBe(COMPILED.count);
     const unmutated = CHECKS.filter(c => !STATE_MUTANTS.some(m => editOf(m).from < c.to && editOf(m).to > c.from));
     expect(unmutated.map(c => `state.compact:${c.line} ${c.text}`)).toEqual([]);
   });
@@ -262,7 +305,7 @@ describe("the replay discrimination mutants are killed, with the compiled unit a
   it.each(Object.entries(CASES).flatMap(([label, c]) => c.kills.map(id => [id, label, c] as const)))("%s: %s", async (id, _label, c) => {
     expect(asExpected(c, await judgment("replay", c)), "control").toBe(true);
     const mutant = await judgment(`mutants/${id}`, c);
-    expect(c.expected === "accepted" ? mutant !== "accepted" : mutant === "accepted", `mutant ${id} survived: ${mutant}`).toBe(true);
+    expect(killed(await judgment("replay", c), mutant), `mutant ${id} survived: ${"refusal" in mutant ? mutant.refusal : "accepted"}`).toBe(true);
   });
 
   it.each(ENDORSER_KILLS)("%s: an endorser signs the honest checkpoint the unit replays, and refuses the mutant's", async id => {
@@ -275,10 +318,14 @@ describe("the replay discrimination mutants are killed, with the compiled unit a
     expect(await construction(`mutants/${id}`, BigInt(count)), `mutant ${id} survived`).toBe("constructed");
   });
 
-  // The ZKIR leg: the advance circuits' constraints judge each case as the unit's do, and the mutant's judge it the other way.
+  // The ZKIR leg: the unit's constraints judge each case's own step as the case expects, and the mutant's disagree with
+  // them on one transcript of that step.
   it.each(ZKIR_KILLS)("%s at ZKIR: %s", async (id, _label, c) => {
-    const expected = c.expected === "accepted" ? "accepted" : "refused";
-    expect(await zkJudgment("replay", c), "control").toBe(expected);
-    expect(await zkJudgment(`mutants/${id}`, c), `mutant ${id} survived at ZKIR`).toBe(expected === "accepted" ? "refused" : "accepted");
+    expect(await zkVerdict(c, "replay", "replay"), "control").toBe(c.expected === "accepted" ? "accepted" : "refused");
+    expect(await killedAtZkir(c, `mutants/${id}`), `mutant ${id} survived at ZKIR`).toBe(true);
+  });
+
+  it.each(ZKIR_KILLS)("%s at ZKIR is killed by its own constraints: the unit's in their place kill nothing on %s", async (id, _label, c) => {
+    expect(await killedAtZkir(c, `mutants/${id}`, "replay"), `the ZKIR kill of ${id} holds without its constraints`).toBe(false);
   });
 });

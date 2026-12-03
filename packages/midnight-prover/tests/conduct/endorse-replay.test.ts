@@ -11,7 +11,7 @@ import { endorseReplayCheckpoint, replayCursor, replayDeployState, type ReplayLe
 import { endorse, endorsersFor, type FixtureKey, keyOf, OPERATOR, operatorSignature, PINNED_KEYS, readOf, ROSTER, scheduleOf, signerOf, TRUST, type ReplayRead } from "./endorsing.js";
 import { loadUnit } from "./harness.js";
 import {
-  deployReplay, deployState, genesisCheckpoint, OTHER_VERIFIER_KEY, REPLAY_FIXTURE_KEYS, replayBuild, tracedPayments, withFieldsOf, type ReplayDeployment,
+  constructedReplay, deployReplay, deployState, genesisCheckpoint, OTHER_VERIFIER_KEY, REPLAY_FIXTURE_KEYS, replayBuild, tracedPayments, withFieldsOf, type ReplayDeployment,
 } from "./replay.js";
 import { rederivedStep, runCase, STEP_FIXTURE, stepOpeningOf, worldOf, type StepOpening } from "./steps.js";
 
@@ -145,6 +145,19 @@ describe("an endorser signs a replay checkpoint only when the deployment's initi
       await refusedByAll(checkpoint, { ...evidence(rogue), contractState: honest.contractState() }, NOT_PINNED, label);
     }
   });
+
+  // Only a constructor without the size check writes these sizes: a size mutant's stands in for a deployer that writes
+  // the cell itself. Size 0 names no target at all, so the endorser cannot even form the checkpoint the deploy pins.
+  it.each(VERSIONS.flatMap(version => [[version, 0, "replay_count_empty", /Invalid replay checkpoint/], [version, 4, "replay_count_unbounded", NOT_PINNED]] as const))(
+    "refuses on Ledger %s a deploy state sealed with a size of %s targets", async (version, count, sizer, refusal) => {
+      const [o0] = (await runCase(cumulative, 0)).map(e => stepOpeningOf(e, world)) as [StepOpening];
+      const pinned = replayDeployState(version, build, genesisCheckpoint(atomsOf(o0), [rootOf(o0)])) as L9.ContractState;
+      const donor = await constructedReplay(version, `mutants/${sizer}`, atomsOf(o0), [rootOf(o0), new Uint8Array(32), new Uint8Array(32)], BigInt(count));
+      const rogue = await deployState(withFieldsOf(module, pinned, donor, ["targetCount"]));
+      expect(rogue.ledger().targetCount).toBe(BigInt(count));
+      rogue.js(o0);
+      await refusedByAll(checkpointOf(rogue, 0n, CONDUCT_CHAIN_GENESIS_ROOT, CONDUCT_GENESIS_CURSOR), evidence(rogue), refusal);
+    });
 
   it.each(VERSIONS)("refuses on Ledger %s a deployment whose maintenance authority swapped a key: threshold 0 unsigned, and swap, restore and drop", async version => {
     const lib = LEDGERS[version];
