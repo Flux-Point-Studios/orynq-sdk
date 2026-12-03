@@ -212,9 +212,9 @@ function requireDeployment(checkpoint: ConductCheckpointV1, build: ReplayBuild, 
 
 /**
  * Endorses a replay checkpoint. It copies every argument once and reads only the copies after. It signs only for a
- * mandate the current (last) epoch of its pinned trust schedule serves, under that epoch's policy: a mandate of an
- * ended epoch is refused at every height, genesis included. Before it claims the position it refuses unless the
- * endorser's key is on the current roster; that epoch's operator for the mandate signed the checkpoint's body; the
+ * mandate the current (last) epoch of its pinned trust schedule serves, under that epoch's policy and on the network
+ * that epoch pins: a mandate of an ended epoch is refused at every height, genesis included. Before it claims the
+ * position it refuses unless the endorser's key is on the current roster; that epoch's operator for the mandate signed the checkpoint's body; the
  * checkpoint follows its predecessor (null for the mandate's first checkpoint), which carries a quorum under the current
  * policy; the mandate is the one the checkpoint names; `build`'s verifier keys are the endorser's pinned ones and the checkpoint's; the deploy
  * transaction is of the checkpoint's network and deploys its contract with exactly the initial state
@@ -243,6 +243,7 @@ export async function endorseReplayCheckpoint(
       ? "The checkpoint's mandate belongs to an ended trust epoch"
       : "The current trust epoch does not serve the checkpoint's mandate");
   }
+  if (body.network !== current.network) throw new Error("The checkpoint names another network than the one its trust epoch pins");
   const { trust } = current;
   const digest = conductCheckpointDigest(body, trust);
   if (!trust.publicKeys.includes(pins.publicKey)) throw new Error("The endorser's key is not on the checkpoint roster");
