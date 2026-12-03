@@ -26,6 +26,7 @@ const checkpoint: ConductCheckpointV1 = {
   verifierKeysDigest: "55".repeat(32), measurementDigest: "66".repeat(32),
 };
 // A one-epoch schedule under `policy` serving the fixture checkpoints' mandate.
+const ORDER_8_POINT = "c7176a703d4dd84fba3c0b760d10670f2a2053fa2c39ccc64ec7fd7792ac037a";
 const under = (policy: ConductCheckpointTrust): ConductTrustSchedule => [{ trust: policy, mandates: { [checkpoint.mandateCommitment]: keys[0]!.publicKey }, ended: {} }];
 const second: ConductCheckpointV1 = {
   ...checkpoint, contractAddress: "12".repeat(32), height: 1n, predecessorRoot: conductCheckpointRoot(checkpoint), start: checkpoint.end,
@@ -288,7 +289,8 @@ describe("conduct checkpoint policy and operator authorization", () => {
   it("refuses an operator whose key is no curve point before recording any claim or signing", async () => {
     const claimed = new Map<string, string>();
     let signed = 0;
-    for (const publicKey of ["00".repeat(32), "ec" + "ff".repeat(30) + "7f"]) {
+    const mixedOrder = ed25519.Point.fromHex(fromSeed(21).publicKey).add(ed25519.Point.fromHex(ORDER_8_POINT)).toHex();
+    for (const publicKey of ["00".repeat(32), "ec" + "ff".repeat(30) + "7f", mixedOrder]) {
       const operator: ConductSigner = {
         publicKey,
         claim: (position, digest) => { claimed.set(position, digest); return digest; },

@@ -136,6 +136,8 @@ describe("trust schedule: each epoch serves its own mandates, and a rotation end
     it("verifies a single link only for a mandate of the current epoch: every link of an ended mandate, past its tip, forked at it or its own, is refused", () => {
       const h3 = next(h2);
       expect(verifyConductCheckpoint(h3, schedule, retired(h3, [1, 2]).endorsements, h2)).toBe(false);
+      expect(verifyConductCheckpoint(h3, schedule, quorum(h3, P1), h2)).toBe(false);
+      expect(verifyConductCheckpoint(h2, schedule, quorum(h2, P1), h1)).toBe(false);
       const fork = next(h1, 999n);
       expect(verifyConductCheckpoint(fork, schedule, retired(fork, [1, 2]).endorsements, h1)).toBe(false);
       expect(verifyConductCheckpoint(h2, schedule, honest[2]!.endorsements, h1)).toBe(false);
