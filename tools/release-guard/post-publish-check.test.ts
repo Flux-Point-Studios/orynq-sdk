@@ -6,7 +6,7 @@ import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { SINGLETONS, VISIBILITY, checkLayouts, npmFailure, packedSpecs, platformMismatch, singletonCopies } from "./post-publish-check.mjs";
+import { SINGLETONS, VISIBILITY, checkLayouts, npmFailure, packedSpecs, platformMismatch, singletonCopies, targetPlatform } from "./post-publish-check.mjs";
 
 const scratchDirs: string[] = [];
 const scratch = () => {
@@ -73,14 +73,44 @@ describe("npm install failure diagnostics", () => {
 });
 
 describe("platformMismatch", () => {
-  it("names the os or cpu field that excludes the runner, with npm's allow-list and !-block semantics", () => {
-    expect(platformMismatch({ os: ["win32"] }, "linux", "x64")).toBe("os win32");
-    expect(platformMismatch({ os: ["win32", "linux"] }, "linux", "x64")).toBeNull();
-    expect(platformMismatch({ os: ["!linux"] }, "linux", "x64")).toBe("os !linux");
-    expect(platformMismatch({ os: ["!win32"] }, "linux", "x64")).toBeNull();
-    expect(platformMismatch({ cpu: ["arm64"] }, "linux", "x64")).toBe("cpu arm64");
-    expect(platformMismatch({ os: ["linux"], cpu: ["x64", "arm64"] }, "linux", "x64")).toBeNull();
-    expect(platformMismatch({}, "linux", "x64")).toBeNull();
+  const linux = { os: "linux", cpu: "x64", libc: "glibc" };
+  const win = { os: "win32", cpu: "x64", libc: null };
+
+  it("names the field that excludes a platform, with npm's allow-list and !-block semantics", () => {
+    expect(platformMismatch({ os: ["win32"] }, linux)).toBe("os win32");
+    expect(platformMismatch({ os: ["win32", "linux"] }, linux)).toBeNull();
+    expect(platformMismatch({ os: ["!linux"] }, linux)).toBe("os !linux");
+    expect(platformMismatch({ os: ["!win32"] }, linux)).toBeNull();
+    expect(platformMismatch({ cpu: ["arm64"] }, linux)).toBe("cpu arm64");
+    expect(platformMismatch({ os: ["linux"], cpu: ["x64", "arm64"] }, linux)).toBeNull();
+    expect(platformMismatch({}, linux)).toBeNull();
+  });
+
+  it("reads a string as a one-value list and accepts a lone \"any\", as npm does", () => {
+    expect(platformMismatch({ os: "win32" }, linux)).toBe("os win32");
+    expect(platformMismatch({ os: "linux" }, linux)).toBeNull();
+    expect(platformMismatch({ os: ["any"], cpu: ["any"] }, linux)).toBeNull();
+  });
+
+  it("checks libc, and refuses a libc requirement on a platform without one", () => {
+    expect(platformMismatch({ libc: ["musl"] }, linux)).toBe("libc musl");
+    expect(platformMismatch({ libc: ["glibc"] }, linux)).toBeNull();
+    expect(platformMismatch({ libc: ["glibc"] }, win)).toBe("libc glibc");
+  });
+});
+
+describe("targetPlatform", () => {
+  const runner = { os: "linux", cpu: "x64", libc: "glibc" };
+
+  it("keeps each runner value a package allows and takes the first listed value for one it excludes", () => {
+    expect(targetPlatform({ os: ["win32"] }, runner)).toEqual({ os: "win32", cpu: "x64", libc: null });
+    expect(targetPlatform({ cpu: ["arm64", "x64"] }, runner)).toEqual(runner);
+    expect(targetPlatform({ cpu: ["arm64"] }, runner)).toEqual({ os: "linux", cpu: "arm64", libc: "glibc" });
+    expect(targetPlatform({ libc: ["musl"] }, runner)).toEqual({ os: "linux", cpu: "x64", libc: "musl" });
+  });
+
+  it("has no target when a field only blocks values and blocks the runner's", () => {
+    expect(targetPlatform({ os: ["!linux"] }, runner)).toBeNull();
   });
 });
 
@@ -169,6 +199,15 @@ describe("checkLayouts against a registry", () => {
     publish("@f/elsewhere", "1.0.0", {
       "package.json": manifest("@f/elsewhere", "1.0.0", { exports: "./i.js", os: [foreignOs], dependencies: { "@midnightntwrk/ledger-v8": "^8.1.0" } }),
       "i.js": 'import "@midnightntwrk/ledger-v8";',
+    });
+    publish("@f/third-only", "1.0.0", { "package.json": manifest("@f/third-only", "1.0.0", { exports: "./i.js", os: ["aix"] }), "i.js": "" });
+    publish("@f/elsewhere-needs-third", "1.0.0", {
+      "package.json": manifest("@f/elsewhere-needs-third", "1.0.0", { exports: "./i.js", os: [foreignOs], dependencies: { "@f/third-only": "1.0.0" } }),
+      "i.js": "",
+    });
+    publish("@f/elsewhere-optional-third", "1.0.0", {
+      "package.json": manifest("@f/elsewhere-optional-third", "1.0.0", { exports: "./i.js", os: [foreignOs], optionalDependencies: { "@f/third-only": "1.0.0" } }),
+      "i.js": "",
     });
     publish("@f/elsewhere-peer", "1.0.0", {
       "package.json": manifest("@f/elsewhere-peer", "1.0.0", { exports: "./i.js", os: [foreignOs], peerDependencies: { "@midnightntwrk/ledger-v8": "8.1.0" } }),
@@ -307,6 +346,16 @@ describe("checkLayouts against a registry", () => {
     // Root-level peers of different exact versions cannot both be met; each package alone installs cleanly.
     const { problems } = await checkLayouts(["@f/elsewhere-peer@1.0.0", "@f/peer-latest@1.0.0"], options());
     expect(problems).toEqual(["@f/elsewhere-peer@1.0.0 + @f/peer-latest@1.0.0: npm ls failed (exit=1, npm=ELSPROBLEMS)"]);
+  });
+
+  it("refuses a package for another platform whose required dependency cannot install on that platform", async () => {
+    // --force turns off npm's platform check for the whole tree, and npm ls does not check platforms.
+    const { problems } = await checkLayouts(["@f/elsewhere-needs-third@1.0.0"], options());
+    expect(problems).toEqual([`@f/elsewhere-needs-third@1.0.0: @f/third-only@1.0.0 cannot install on ${foreignOs}/${process.arch}: os aix`]);
+  });
+
+  it("accepts the same dependency as optional, which npm skips on a platform it does not fit", async () => {
+    expect((await checkLayouts(["@f/elsewhere-optional-third@1.0.0"], options())).problems).toEqual([]);
   });
 
   it("removes every probe project it installed", async () => {

@@ -1,9 +1,11 @@
 // After publish: installs what the pack step packed from the registry, each package alone
 // and all of them together, imports each one, and requires one physical copy of every
 // WASM-carrying singleton in every layout. Two copies of a WASM module hold two heaps, so
-// an object made by one is rejected by the other at runtime. A package whose os or cpu field
-// excludes this runner installs with --force, and `npm ls` must then accept the whole tree, so
-// the override cannot pass a dependency conflict.
+// an object made by one is rejected by the other at runtime. A package whose os, cpu or libc
+// field excludes this runner installs with --force. --force also turns off the platform check
+// for its dependencies, and npm ls does not check platforms, so the check redoes npm's own:
+// `npm ls` must accept the tree, and every non-optional package in the forced package's lockfile
+// must fit that package's own platform.
 //   node tools/release-guard/post-publish-check.mjs PACKED_DIR [REGISTRY]
 import { execFile, execFileSync } from "node:child_process";
 import { existsSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
@@ -57,18 +59,60 @@ export function singletonCopies(projectDir, singletons) {
 const nameOf = (spec) => spec.slice(0, spec.lastIndexOf("@"));
 const wallSleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
-// npm's rule: a field of allowed values, where "!value" blocks that value instead.
-export function platformMismatch(manifest, platform, arch) {
-  const fits = (allowed, actual) => {
-    if (!Array.isArray(allowed) || !allowed.length) return true;
-    if (allowed.includes(`!${actual}`)) return false;
-    const listed = allowed.filter((v) => !v.startsWith("!"));
-    return !listed.length || listed.includes(actual);
-  };
-  for (const [field, actual] of [["os", platform], ["cpu", arch]]) {
-    if (!fits(manifest[field], actual)) return `${field} ${manifest[field].join(",")}`;
+const PLATFORM_FIELDS = ["os", "cpu", "libc"];
+const asList = (value) => (typeof value === "string" ? [value] : value);
+
+// npm-install-checks' checkList: a string is a one-value list, a lone "any" allows everything,
+// "!value" blocks that value, and any plain value present makes the list an allow-list.
+function fitsList(value, list) {
+  list = asList(list);
+  if (list.length === 1 && list[0] === "any") return true;
+  const allowed = list.filter((v) => !v.startsWith("!"));
+  if (list.some((v) => v.startsWith("!") && v.slice(1) === value)) return false;
+  return !allowed.length || allowed.includes(value);
+}
+
+// npm-install-checks' checkPlatform for `platform` ({os, cpu, libc}; libc is null off linux).
+export function platformMismatch(manifest, platform) {
+  for (const field of PLATFORM_FIELDS) {
+    const list = manifest[field];
+    if (list === undefined || list === null) continue;
+    if ((field === "libc" && !platform.libc) || !fitsList(platform[field], list)) return `${field} ${asList(list).join(",")}`;
   }
   return null;
+}
+
+// The platform a package is built for: the runner's value where the package allows it, else its
+// first listed value. Null when a field only blocks values and blocks the runner's.
+export function targetPlatform(manifest, runner) {
+  const target = {};
+  for (const field of PLATFORM_FIELDS) {
+    const list = manifest[field];
+    if (list === undefined || list === null || (runner[field] && fitsList(runner[field], list))) target[field] = runner[field];
+    else target[field] = asList(list).find((v) => !v.startsWith("!") && v !== "any") ?? null;
+    if (target[field] === null && field !== "libc") return null;
+  }
+  if (target.os !== "linux") target.libc = null;
+  else if (!target.libc) return null;
+  return target;
+}
+
+const runnerPlatform = () => ({
+  os: process.platform,
+  cpu: process.arch,
+  libc: process.platform === "linux" ? (process.report.getReport().header.glibcVersionRuntime ? "glibc" : "musl") : null,
+});
+
+// The lockfile records os, cpu and libc and marks optional packages, which npm skips where they do not fit.
+function lockfileMisfits(dir, target) {
+  const { packages } = JSON.parse(readFileSync(join(dir, "package-lock.json"), "utf8"));
+  const misfits = [];
+  for (const [path, entry] of Object.entries(packages)) {
+    if (!path || entry.optional || entry.devOptional) continue;
+    const mismatch = platformMismatch(entry, target);
+    if (mismatch) misfits.push(`${path.slice(path.lastIndexOf("node_modules/") + 13)}@${entry.version} cannot install on ${target.os}/${target.cpu}${target.libc ? `/${target.libc}` : ""}: ${mismatch}`);
+  }
+  return misfits;
 }
 
 // Resolves to the version's install metadata once the registry serves it, or null.
@@ -171,6 +215,10 @@ async function checkLayout(specs, { registry, singletons }, importsToCheck, forc
       } catch (e) {
         return { problems: [`${label}: ${npmFailure(e, "ls")}`], layout: null };
       }
+      if (specs.length === 1) {
+        const misfits = lockfileMisfits(dir, forced[0].target);
+        if (misfits.length) return { problems: misfits.map((m) => `${label}: ${m}`), layout: null };
+      }
     }
     const problems = [];
     for (const spec of importsToCheck) {
@@ -182,7 +230,7 @@ async function checkLayout(specs, { registry, singletons }, importsToCheck, forc
       if (versions.length > 1) problems.push(`${label}: ${name} has ${versions.length} copies (${versions.join(", ")})`);
     }
     const layout = { specs, copies: Object.fromEntries(Object.entries(copies).filter(([, v]) => v.length)) };
-    return { problems, layout: forced.length ? { ...layout, forced } : layout };
+    return { problems, layout: forced.length ? { ...layout, forced: forced.map((f) => f.note) } : layout };
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
@@ -195,15 +243,25 @@ export async function checkLayouts(specs, { registry, singletons = SINGLETONS, v
   const problems = [];
   const visible = [];
   const elsewhere = new Map();
+  const runner = runnerPlatform();
   for (const spec of specs) {
     const metadata = await served(spec, registry, visibility);
     if (!metadata) {
       problems.push(`${spec}: not served by the registry after ${visibility.attempts} attempts`);
       continue;
     }
+    const mismatch = platformMismatch(metadata, runner);
+    if (!mismatch) {
+      visible.push(spec);
+      continue;
+    }
+    const target = targetPlatform(metadata, runner);
+    if (!target) {
+      problems.push(`${spec}: ${mismatch} names no platform to check it for`);
+      continue;
+    }
     visible.push(spec);
-    const mismatch = platformMismatch(metadata, process.platform, process.arch);
-    if (mismatch) elsewhere.set(spec, `${spec} (${mismatch})`);
+    elsewhere.set(spec, { note: `${spec} (${mismatch})`, target });
   }
   const layouts = [];
   const plans = visible.map((spec) => [[spec], [spec]]);
@@ -227,7 +285,7 @@ async function main(dir, registry) {
   for (const p of problems) console.error(`post-publish-check: ${p}`);
   if (problems.length) return 1;
   const forced = [...new Set(layouts.flatMap((l) => l.forced ?? []))];
-  const override = forced.length ? `; ${forced.join(", ")} installed with --force on ${process.platform}/${process.arch} and accepted by npm ls` : "";
+  const override = forced.length ? `; ${forced.join(", ")} installed with --force on ${process.platform}/${process.arch}, accepted by npm ls, every required dependency fitting the package's own platform` : "";
   console.log(`post-publish-check: ${specs.join(" ")} installed from ${registry} in ${layouts.length} layouts, imported, one copy of each singleton${override}`);
   return 0;
 }
