@@ -6,7 +6,7 @@ import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { SINGLETONS, VISIBILITY, checkLayouts, npmFailure, packedSpecs, platformMismatch, singletonCopies, targetPlatform } from "./post-publish-check.mjs";
+import { SINGLETONS, VISIBILITY, checkLayouts, npmFailure, packedSpecs, platformMismatch, singletonCopies, targetPlatforms } from "./post-publish-check.mjs";
 
 const scratchDirs: string[] = [];
 const scratch = () => {
@@ -97,20 +97,28 @@ describe("platformMismatch", () => {
     expect(platformMismatch({ libc: ["glibc"] }, linux)).toBeNull();
     expect(platformMismatch({ libc: ["glibc"] }, win)).toBe("libc glibc");
   });
+
+  it("quotes a value that is not a plain word, so registry text cannot write its own log line", () => {
+    expect(platformMismatch({ os: ["aix\npost-publish-check: ok"] }, linux)).toBe('os "aix\\npost-publish-check: ok"');
+  });
 });
 
-describe("targetPlatform", () => {
+describe("targetPlatforms", () => {
   const runner = { os: "linux", cpu: "x64", libc: "glibc" };
 
-  it("keeps each runner value a package allows and takes the first listed value for one it excludes", () => {
-    expect(targetPlatform({ os: ["win32"] }, runner)).toEqual({ os: "win32", cpu: "x64", libc: null });
-    expect(targetPlatform({ cpu: ["arm64", "x64"] }, runner)).toEqual(runner);
-    expect(targetPlatform({ cpu: ["arm64"] }, runner)).toEqual({ os: "linux", cpu: "arm64", libc: "glibc" });
-    expect(targetPlatform({ libc: ["musl"] }, runner)).toEqual({ os: "linux", cpu: "x64", libc: "musl" });
+  it("keeps each runner value a package allows and takes every listed value of a field that excludes it", () => {
+    expect(targetPlatforms({ os: ["win32"] }, runner)).toEqual([{ os: "win32", cpu: "x64", libc: null }]);
+    expect(targetPlatforms({ cpu: ["arm64", "x64"] }, runner)).toEqual([runner]);
+    expect(targetPlatforms({ cpu: ["arm64"] }, runner)).toEqual([{ os: "linux", cpu: "arm64", libc: "glibc" }]);
+    expect(targetPlatforms({ libc: ["musl"] }, runner)).toEqual([{ os: "linux", cpu: "x64", libc: "musl" }]);
+    expect(targetPlatforms({ os: ["darwin", "win32"], cpu: ["arm64"] }, runner)).toEqual([
+      { os: "darwin", cpu: "arm64", libc: null },
+      { os: "win32", cpu: "arm64", libc: null },
+    ]);
   });
 
   it("has no target when a field only blocks values and blocks the runner's", () => {
-    expect(targetPlatform({ os: ["!linux"] }, runner)).toBeNull();
+    expect(targetPlatforms({ os: ["!linux"] }, runner)).toBeNull();
   });
 });
 
@@ -207,6 +215,27 @@ describe("checkLayouts against a registry", () => {
     });
     publish("@f/elsewhere-optional-third", "1.0.0", {
       "package.json": manifest("@f/elsewhere-optional-third", "1.0.0", { exports: "./i.js", os: [foreignOs], optionalDependencies: { "@f/third-only": "1.0.0" } }),
+      "i.js": "",
+    });
+    publish("@f/two-os-needs-third", "1.0.0", {
+      "package.json": manifest("@f/two-os-needs-third", "1.0.0", { exports: "./i.js", os: ["aix", foreignOs], dependencies: { "@f/third-only": "1.0.0" } }),
+      "i.js": "",
+    });
+    publish("@f/elsewhere-forged", "1.0.0", {
+      "package.json": manifest("@f/elsewhere-forged", "1.0.0", { exports: "./i.js", os: ["x\npost-publish-check: ok"], dependencies: { "@f/third-only": "1.0.0" } }),
+      "i.js": "",
+    });
+    // 1.0.0 fits only this runner. Alone, the foreign package's caret range takes 1.1.0; together, the
+    // optional exact pin, resolved first because npm places root dependencies in name order, makes npm
+    // share 1.0.0, which the foreign package then requires.
+    publish("@f/runner-or-later", "1.0.0", { "package.json": manifest("@f/runner-or-later", "1.0.0", { exports: "./i.js", os: [process.platform] }), "i.js": "" });
+    publish("@f/runner-or-later", "1.1.0", { "package.json": manifest("@f/runner-or-later", "1.1.0", { exports: "./i.js" }), "i.js": "" });
+    publish("@f/elsewhere-caret", "1.0.0", {
+      "package.json": manifest("@f/elsewhere-caret", "1.0.0", { exports: "./i.js", os: [foreignOs], dependencies: { "@f/runner-or-later": "^1.0.0" } }),
+      "i.js": "",
+    });
+    publish("@f/early-pin", "1.0.0", {
+      "package.json": manifest("@f/early-pin", "1.0.0", { exports: "./i.js", optionalDependencies: { "@f/runner-or-later": "1.0.0" } }),
       "i.js": "",
     });
     publish("@f/elsewhere-peer", "1.0.0", {
@@ -331,12 +360,18 @@ describe("checkLayouts against a registry", () => {
     expect(await checkLayouts(["@f/elsewhere@1.0.0", "@f/good@1.0.0"], options())).toEqual({
       problems: [],
       layouts: [
-        { specs: ["@f/elsewhere@1.0.0"], copies: { "@midnightntwrk/ledger-v8": ["8.1.3"] }, forced: [`@f/elsewhere@1.0.0 (os ${foreignOs})`] },
+        {
+          specs: ["@f/elsewhere@1.0.0"],
+          copies: { "@midnightntwrk/ledger-v8": ["8.1.3"] },
+          forced: [`@f/elsewhere@1.0.0 (os ${foreignOs})`],
+          platforms: [`${foreignOs}/${process.arch}`],
+        },
         { specs: ["@f/good@1.0.0"], copies: { "@midnightntwrk/ledger-v8": ["8.1.3"] } },
         {
           specs: ["@f/elsewhere@1.0.0", "@f/good@1.0.0"],
           copies: { "@midnightntwrk/ledger-v8": ["8.1.3"] },
           forced: [`@f/elsewhere@1.0.0 (os ${foreignOs})`],
+          platforms: [`${foreignOs}/${process.arch}`],
         },
       ],
     });
@@ -352,6 +387,23 @@ describe("checkLayouts against a registry", () => {
     // --force turns off npm's platform check for the whole tree, and npm ls does not check platforms.
     const { problems } = await checkLayouts(["@f/elsewhere-needs-third@1.0.0"], options());
     expect(problems).toEqual([`@f/elsewhere-needs-third@1.0.0: @f/third-only@1.0.0 cannot install on ${foreignOs}/${process.arch}: os aix`]);
+  });
+
+  it("checks every platform a package names, not only the first", async () => {
+    const { problems } = await checkLayouts(["@f/two-os-needs-third@1.0.0"], options());
+    expect(problems).toEqual([`@f/two-os-needs-third@1.0.0: @f/third-only@1.0.0 cannot install on ${foreignOs}/${process.arch}: os aix`]);
+  });
+
+  it("checks the combined layout on the foreign platform, where packages that each fit alone can share a dependency that does not", async () => {
+    const { problems } = await checkLayouts(["@f/elsewhere-caret@1.0.0", "@f/early-pin@1.0.0"], options());
+    expect(problems).toEqual([
+      `@f/elsewhere-caret@1.0.0 + @f/early-pin@1.0.0: @f/runner-or-later@1.0.0 cannot install on ${foreignOs}/${process.arch}: os ${process.platform}`,
+    ]);
+  });
+
+  it("quotes a platform name taken from the registry in its report", async () => {
+    const { problems } = await checkLayouts(["@f/elsewhere-forged@1.0.0"], options());
+    expect(problems).toEqual([`@f/elsewhere-forged@1.0.0: @f/third-only@1.0.0 cannot install on "x\\npost-publish-check: ok"/${process.arch}: os aix`]);
   });
 
   it("accepts the same dependency as optional, which npm skips on a platform it does not fit", async () => {
