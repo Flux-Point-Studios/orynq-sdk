@@ -105,7 +105,7 @@ describe("the steps discrimination mutants are killed, with the compiled unit as
 
   it("mock-compiles exactly the steps mutants that mutants.json marks for ZKIR", () => {
     const mutants: { id: string; zkir?: boolean }[] = JSON.parse(readFileSync(resolve(import.meta.dirname, "../../circuits/conduct/mutants.json"), "utf8"));
-    const marked = mutants.filter(m => m.zkir === true).map(m => m.id);
+    const marked = mutants.filter(m => m.zkir === true && STEPS_MUTANTS.includes(m.id)).map(m => m.id);
     expect(marked).toEqual(["step_no_recorded_decision"]);
     const compiled = STEPS_MUTANTS.filter(id => existsSync(join(unitDir(`mutants/${id}`), "zkir/st_pd4.bzkir")));
     expect(compiled).toEqual(marked);

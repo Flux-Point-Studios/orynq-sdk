@@ -152,6 +152,10 @@ describe("compile-conduct refusals", () => {
     const sources = (id: string) => readdirSync(join(pkg, "conduct-managed/mutants", id, "source")).sort();
     expect(sources("window_remainder_unchecked")).toEqual(["gadgets.compact", "steps.generated.compact", "verdict_core.compact"]);
     expect(sources("hex_digit_g")).toEqual(["gadgets.compact", "openings.generated.compact"]);
+    expect(sources("replay_start_spend_dropped")).toEqual(["gadgets.compact", "replay.compact", "state.compact", "verdict_core.compact"]);
+    const state = readFileSync(join(pkg, "conduct-managed/mutants/replay_start_spend_dropped/source/state.compact"), "utf8");
+    expect(state).not.toContain("spent = s.spent;");
+    expect(readFileSync(join(pkg, "onchain/conduct-v1/state.compact"), "utf8").replace("  spent = s.spent;\n", "")).toBe(state);
   });
 
   // Each mutant compiles into conduct-managed/mutants/<id>/, so a repeated id would overwrite the earlier mutant.

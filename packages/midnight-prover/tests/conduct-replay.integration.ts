@@ -10,6 +10,8 @@ import * as ledger from "@midnightntwrk/ledger-v8";
 import { provingProvider } from "@midnightntwrk/zkir-v2";
 import { runCase, STEP_FIXTURE, stepOpeningOf, stepWitnessFunctions, worldOf } from "./conduct/steps.js";
 import type { UnitModule } from "./conduct/harness.js";
+import { replayDeployState, type ReplayContract } from "../src/conduct-replay.js";
+import { genesisCheckpoint } from "./conduct/replay.js";
 
 const [buildArgument, paramsArgument] = process.argv.slice(2);
 assert(buildArgument && paramsArgument, "supply keyed Compact output and the local proving parameter directory");
@@ -43,17 +45,8 @@ const provider = provingProvider({
 
 const coin = ledger.sampleCoinPublicKey();
 const [first] = openings;
-const initial = new module.Contract(stepWitnessFunctions(first.witnesses));
-const initialState = (initial.initialState as (...args: unknown[]) => ReturnType<typeof initial.initialState>)(
-  runtime.createConstructorContext(undefined, coin), first.statement.atoms, first.statement.prevRollHex,
-  openings.map(opening => opening.statement.rollAfter), BigInt(openings.length),
-);
-const template = ledger.ContractState.deserialize(initialState.currentContractState.serialize());
-for (const [name, key] of keys) {
-  const operation = new ledger.ContractOperation();
-  operation.verifierKey = key.verifierKey;
-  template.setOperation(name, operation);
-}
+const replayBuild = { contract: module as unknown as ReplayContract, verifierKeys: Object.fromEntries([...keys].map(([name, key]) => [name, key.verifierKey])) };
+const template = replayDeployState(8, replayBuild, genesisCheckpoint(first.statement.atoms as Uint8Array, openings.map(opening => opening.statement.rollAfter as Uint8Array)));
 const deploy = new ledger.ContractDeploy(template);
 const now = new Date();
 const seconds = BigInt(Math.floor(now.getTime() / 1000));

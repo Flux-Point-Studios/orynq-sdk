@@ -1,4 +1,5 @@
 import { actionDigestHex, validateAction, type GuardAction } from "./actions.js";
+import { snapshotRecord } from "./snapshot.js";
 import { DENIAL_RULES, type DenialReason } from "./verdict.js";
 import { addEvent, type CustomEvent, type TraceEvent, type TraceRun, type Visibility } from "@fluxpointstudios/orynq-sdk-process-trace";
 
@@ -27,9 +28,12 @@ export interface GuardDenialEvent extends GuardEventBase {
 
 export type GuardEvent = GuardActionEvent | GuardDenialEvent;
 
+const GUARD_EVENT_KEYS = ["type", "seq", "timestamp", "enforcedAt", "mandateCommitment", "actionDigest", "actionKind", "action"];
+const DENIAL_KEYS = ["reason", "rule"];
+
 export function snapshotGuardEvent(source: GuardEvent): GuardEvent {
-  const { action, ...fields } = source;
-  const event = { ...fields, action: { ...action } };
+  const fields = snapshotRecord(source, [], "unknown guard event field", [...GUARD_EVENT_KEYS, ...DENIAL_KEYS]);
+  const event = { ...fields, action: { ...(fields.action as GuardAction) } } as GuardEvent;
   validateAction(event.action);
   if ([event.seq, event.timestamp, event.enforcedAt].some(value => typeof value !== "bigint" || value < 0n || value >= 1n << 64n)
     || event.timestamp !== event.action.timestamp || event.actionKind !== event.action.kind
@@ -44,9 +48,7 @@ export function snapshotGuardEvent(source: GuardEvent): GuardEvent {
     && (typeof event.reason !== "string" || !Object.hasOwn(DENIAL_RULES, event.reason) || event.rule !== DENIAL_RULES[event.reason])) {
     throw new Error("invalid guard denial reason or rule");
   }
-  const keys = ["type", "seq", "timestamp", "enforcedAt", "mandateCommitment", "actionDigest", "actionKind", "action"];
-  if (event.type === "orynq.conduct.guard.denial.v1") keys.push("reason", "rule");
-  if (Reflect.ownKeys(event).some(key => typeof key !== "string" || !keys.includes(key))) throw new Error("unknown guard event field");
+  if (event.type !== "orynq.conduct.guard.denial.v1" && DENIAL_KEYS.some(key => Object.hasOwn(event, key))) throw new Error("unknown guard event field");
   Object.freeze(event.action);
   return Object.freeze(event);
 }
