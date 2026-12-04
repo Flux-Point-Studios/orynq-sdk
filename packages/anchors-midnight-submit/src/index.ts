@@ -16,7 +16,7 @@ export { ANCHORS_JOURNAL, DEPLOY_JOURNAL, MAINNET_WALLET_JOURNALS, MAINNET_WALLE
 export type { AnchorReceipt, AnchorRequest, HiddenOpening, OperatorOptions, PreparedAnchor, RegistryOperator } from "./operator.js";
 export { NETWORK_IDENTITY, anchorSummary, assertChainIdentity, assertHumanTerminal, confirmOnTerminal, confirmationToken, deploySummary, formatDust, parseDust } from "./preflight.js";
 export type { ChainFacts } from "./preflight.js";
-export { credentialRelay } from "./relay.js";
+export { credentialRelay, RELAY_MAX_BODY_BYTES, RELAY_TIMEOUT_MS } from "./relay.js";
 export type { WalletTransport } from "./relay.js";
 export { assertKnownRuntime, declaredFee, finalizeChecked, ledger9Parameters, registryStateOnNode, submitJournalled } from "./submission.js";
 export { recoverJournalledReceipt } from "./receipt-recovery.js";

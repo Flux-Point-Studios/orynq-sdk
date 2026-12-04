@@ -59,12 +59,13 @@ export interface ConductEndedMandate {
 }
 
 /**
- * One roster's era: its quorum policy and the mandates it serves, each mandate commitment mapped to its operator's
- * Ed25519 public key. A mandate is served by exactly one epoch and never outlives it: a rotation ends every mandate of
- * the outgoing epoch, and pins in `ended` where each one stopped (null for one that never started). The current epoch
- * has ended nothing.
+ * One roster's era: the Midnight network every checkpoint of its mandates names, its quorum policy and the mandates it
+ * serves, each mandate commitment mapped to its operator's Ed25519 public key. A mandate is served by exactly one epoch
+ * and never outlives it: a rotation ends every mandate of the outgoing epoch, and pins in `ended` where each one stopped
+ * (null for one that never started). The current epoch has ended nothing.
  */
 export interface ConductTrustEpoch {
+  readonly network: string;
   readonly trust: ConductCheckpointTrust;
   readonly mandates: Readonly<Record<string, string>>;
   readonly ended: Readonly<Record<string, ConductEndedMandate | null>>;
@@ -115,8 +116,16 @@ function u64(value: unknown, name: string): bigint {
   return value;
 }
 
+// Refuses with a TypeError bytes that are not the RFC 8032 encoding of a point of the prime-order subgroup: no point, a
+// non-canonical spelling, the identity or another small-order point, or a point with a torsion component.
 function requirePrimeOrderPoint(bytes: Uint8Array): void {
-  const point = ed25519.Point.fromHex(bytes, false);
+  let point: InstanceType<typeof ed25519.Point>;
+  try {
+    point = ed25519.Point.fromHex(bytes, false);
+  } catch (error) {
+    if (error instanceof Error) throw new TypeError("Invalid checkpoint signing point", { cause: error });
+    throw error;
+  }
   if (point.isSmallOrder() || !point.isTorsionFree()) throw new TypeError("Invalid checkpoint signing point");
 }
 
@@ -175,14 +184,15 @@ function endedTip(entry: unknown): ConductEndedMandate | null {
 }
 
 /**
- * A frozen plain copy of a trust schedule: at least one epoch, each with a valid policy and its mandates' operator keys
- * (checked for form; a call checks the one key it uses as a curve point), no policy and no mandate in two epochs; every
- * epoch before the last pins a tip for exactly the mandates it serves, and the last pins none.
+ * A frozen plain copy of a trust schedule: at least one epoch, each with its network, a valid policy and its mandates'
+ * operator keys (checked for form; a call checks the one key it uses as a curve point), no policy and no mandate in two
+ * epochs; every epoch before the last pins a tip for exactly the mandates it serves, and the last pins none.
  */
 export function snapshotConductTrustSchedule(source: ConductTrustSchedule): ConductTrustSchedule {
   const epochs = snapshotList(source, "Invalid trust schedule").map(entry => {
-    const epoch = snapshotRecord(entry, ["trust", "mandates", "ended"], "Invalid trust epoch");
+    const epoch = snapshotRecord(entry, ["network", "trust", "mandates", "ended"], "Invalid trust epoch");
     return Object.freeze({
+      network: identifier(epoch.network),
       trust: snapshotConductTrust(epoch.trust as ConductCheckpointTrust),
       mandates: snapshotByMandate(epoch.mandates, "Invalid epoch mandates", operatorKey),
       ended: snapshotByMandate(epoch.ended, "Invalid ended mandates", endedTip),
@@ -253,7 +263,7 @@ const bodyDigestOf = (checkpoint: ConductCheckpointV1): Uint8Array =>
 
 function followsOf(checkpoint: ConductCheckpointV1, predecessor: ConductCheckpointV1 | null): boolean {
   if (predecessor === null) return checkpoint.height === 0n;
-  return checkpoint.mandateCommitment === predecessor.mandateCommitment && checkpoint.height === predecessor.height + 1n &&
+  return checkpoint.network === predecessor.network && checkpoint.mandateCommitment === predecessor.mandateCommitment && checkpoint.height === predecessor.height + 1n &&
     checkpoint.predecessorRoot === rootOf(predecessor) && cursorsEqual(checkpoint.start, predecessor.end);
 }
 
@@ -346,8 +356,9 @@ export function conductVerifierKeysDigest(keys: Readonly<Record<string, Uint8Arr
 export const conductCursorsEqual = (a: ConductReplayCursor, b: ConductReplayCursor): boolean => cursorsEqual(snapshotConductCursor(a), snapshotConductCursor(b));
 
 /**
- * Whether `checkpoint` is the next link after `predecessor` (same mandate, the next height, `predecessorRoot` equal to
- * its root, start cursor equal to its end cursor), or opens its mandate's chain at height 0 where `predecessor` is null.
+ * Whether `checkpoint` is the next link after `predecessor` (same network and mandate, the next height, `predecessorRoot`
+ * equal to its root, start cursor equal to its end cursor), or opens its mandate's chain at height 0 where `predecessor`
+ * is null.
  */
 export function conductCheckpointFollows(checkpoint: ConductCheckpointV1, predecessor: ConductCheckpointV1 | null): boolean {
   return followsOf(snapshotConductCheckpoint(checkpoint), predecessor === null ? null : snapshotConductCheckpoint(predecessor));
@@ -374,8 +385,9 @@ export function conductCheckpointSigners(
 }
 
 /**
- * Verifies one link of a mandate the current (last) epoch of `schedule` serves: the checkpoint follows `predecessor`
- * (null for a mandate's first checkpoint), and at least `threshold` distinct keys of the current roster sign its digest.
+ * Verifies one link of a mandate the current (last) epoch of `schedule` serves: the checkpoint names the epoch's network,
+ * follows `predecessor` (null for a mandate's first checkpoint), and at least `threshold` distinct keys of the current
+ * roster sign its digest.
  * Entries that are not such a signature count for nothing and veto nothing; a list longer than twice the roster is
  * refused unread. A checkpoint of a mandate an ended epoch served is refused: one link cannot show that it lies on the
  * history the rotation pinned, so such a chain is verified whole, with `verifyConductCheckpointChain`. `predecessor` must
@@ -390,7 +402,7 @@ export function verifyConductCheckpoint(
   try {
     const current = snapshotConductTrustSchedule(schedule).at(-1)!;
     const checkpoint = snapshotConductCheckpoint(expected);
-    if (!Object.hasOwn(current.mandates, checkpoint.mandateCommitment)) return false;
+    if (!Object.hasOwn(current.mandates, checkpoint.mandateCommitment) || checkpoint.network !== current.network) return false;
     const policy = current.trust;
     const entries = snapshotEndorsements(endorsements, MAX_ENTRIES_PER_KEY * policy.publicKeys.length);
     const previous = predecessor === null ? null : snapshotConductCheckpoint(predecessor);
@@ -402,9 +414,9 @@ export function verifyConductCheckpoint(
 }
 
 /**
- * Verifies a mandate's chain from its genesis under the one epoch of `schedule` that serves its mandate: every link
- * follows the one before it and carries a quorum under that epoch's policy. A chain whose mandate no epoch serves is
- * refused. For a mandate of an ended epoch the chain must also end exactly at the tip the rotation pinned, by height and
+ * Verifies a mandate's chain from its genesis under the one epoch of `schedule` that serves its mandate: the genesis names
+ * that epoch's network, and every link follows the one before it, on the same network, and carries a quorum under that
+ * epoch's policy. A chain whose mandate no epoch serves is refused. For a mandate of an ended epoch the chain must also end exactly at the tip the rotation pinned, by height and
  * `conductChainDigest`, so its own roster, retired, can neither extend, fork nor replace it; a mandate pinned as never
  * started has no chain.
  */
@@ -417,7 +429,7 @@ export function verifyConductCheckpointChain(links: readonly ConductCheckpointLi
     if (genesis === undefined || !followsOf(genesis.checkpoint, null)) return false;
     const mandate = genesis.checkpoint.mandateCommitment;
     const epoch = epochs.find(candidate => Object.hasOwn(candidate.mandates, mandate));
-    if (epoch === undefined) return false;
+    if (epoch === undefined || genesis.checkpoint.network !== epoch.network) return false;
     let previous: ConductCheckpointV1 | null = null;
     for (const link of chain) {
       if (!followsOf(link.checkpoint, previous) || !hasQuorum(link, epoch.trust)) return false;

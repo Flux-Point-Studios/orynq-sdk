@@ -27,7 +27,7 @@ const checkpoint: ConductCheckpointV1 = {
 };
 // A one-epoch schedule under `policy` serving the fixture checkpoints' mandate.
 const ORDER_8_POINT = "c7176a703d4dd84fba3c0b760d10670f2a2053fa2c39ccc64ec7fd7792ac037a";
-const under = (policy: ConductCheckpointTrust): ConductTrustSchedule => [{ trust: policy, mandates: { [checkpoint.mandateCommitment]: keys[0]!.publicKey }, ended: {} }];
+const under = (policy: ConductCheckpointTrust): ConductTrustSchedule => [{ network: "preprod", trust: policy, mandates: { [checkpoint.mandateCommitment]: keys[0]!.publicKey }, ended: {} }];
 const second: ConductCheckpointV1 = {
   ...checkpoint, contractAddress: "12".repeat(32), height: 1n, predecessorRoot: conductCheckpointRoot(checkpoint), start: checkpoint.end,
   end: { traceRoot: "45".repeat(32), nextGuardSequence: 2n, nextTraceSequence: 5n, windowIndex: 0n, spent: 9n, lastTimestamp: 3n, lastGuardClock: 3n },
@@ -205,11 +205,12 @@ describe("conduct checkpoint chain", () => {
       "a repeated height": { ...second, height: 0n, predecessorRoot: CONDUCT_CHAIN_GENESIS_ROOT, start: CONDUCT_GENESIS_CURSOR },
       "another predecessor root": { ...second, predecessorRoot: "98".repeat(32) },
       "another mandate": { ...second, mandateCommitment: "23".repeat(32) },
+      "another network": { ...second, network: "undeployed" },
     };
     for (const [label, variant] of Object.entries(broken)) {
       const signed = quorum(variant);
       expect(verifyConductCheckpoint(variant, under(three), signed, checkpoint), label).toBe(false);
-      expect(verifyConductCheckpointChain([{ checkpoint, endorsements: quorum(checkpoint) }, { checkpoint: variant, endorsements: signed }], [{ trust: three, mandates: { [checkpoint.mandateCommitment]: keys[0]!.publicKey }, ended: {} }]), label).toBe(false);
+      expect(verifyConductCheckpointChain([{ checkpoint, endorsements: quorum(checkpoint) }, { checkpoint: variant, endorsements: signed }], [{ network: "preprod", trust: three, mandates: { [checkpoint.mandateCommitment]: keys[0]!.publicKey }, ended: {} }]), label).toBe(false);
     }
   });
 
@@ -218,6 +219,7 @@ describe("conduct checkpoint chain", () => {
     expect(conductCheckpointFollows(second, checkpoint)).toBe(true);
     expect(conductCheckpointFollows(second, null)).toBe(false);
     expect(conductCheckpointFollows({ ...second, start: { ...checkpoint.end, spent: 0n } }, checkpoint)).toBe(false);
+    expect(conductCheckpointFollows({ ...second, network: "mainnet" }, checkpoint)).toBe(false);
     expect(conductCursorsEqual(second.start, checkpoint.end)).toBe(true);
     expect(conductCursorsEqual(second.start, second.end)).toBe(false);
     expect([...conductCheckpointSigners(second, three, [signBy(2, three, second), signBy(0, three, second), signBy(1, three, second)])])
@@ -227,14 +229,14 @@ describe("conduct checkpoint chain", () => {
 
   it("verifies a chain from the genesis and only where every link carries a quorum", () => {
     const links = [{ checkpoint, endorsements: quorum(checkpoint) }, { checkpoint: second, endorsements: quorum(second) }];
-    expect(verifyConductCheckpointChain(links, [{ trust: three, mandates: { [checkpoint.mandateCommitment]: keys[0]!.publicKey }, ended: {} }])).toBe(true);
+    expect(verifyConductCheckpointChain(links, [{ network: "preprod", trust: three, mandates: { [checkpoint.mandateCommitment]: keys[0]!.publicKey }, ended: {} }])).toBe(true);
     expect(verifyConductCheckpoint(second, under(three), quorum(second), checkpoint)).toBe(true);
-    expect(verifyConductCheckpointChain(links.slice(0, 1), [{ trust: three, mandates: { [checkpoint.mandateCommitment]: keys[0]!.publicKey }, ended: {} }])).toBe(true);
-    expect(verifyConductCheckpointChain([], [{ trust: three, mandates: { [checkpoint.mandateCommitment]: keys[0]!.publicKey }, ended: {} }])).toBe(false);
-    expect(verifyConductCheckpointChain(links.slice(1), [{ trust: three, mandates: { [checkpoint.mandateCommitment]: keys[0]!.publicKey }, ended: {} }])).toBe(false);
-    expect(verifyConductCheckpointChain([links[0]!, { checkpoint: second, endorsements: quorum(second).slice(1) }], [{ trust: three, mandates: { [checkpoint.mandateCommitment]: keys[0]!.publicKey }, ended: {} }])).toBe(false);
-    expect(verifyConductCheckpointChain([{ checkpoint, endorsements: [signBy(0, three)] }, links[1]!], [{ trust: three, mandates: { [checkpoint.mandateCommitment]: keys[0]!.publicKey }, ended: {} }])).toBe(false);
-    expect(verifyConductCheckpointChain([links[1]!, links[0]!], [{ trust: three, mandates: { [checkpoint.mandateCommitment]: keys[0]!.publicKey }, ended: {} }])).toBe(false);
+    expect(verifyConductCheckpointChain(links.slice(0, 1), [{ network: "preprod", trust: three, mandates: { [checkpoint.mandateCommitment]: keys[0]!.publicKey }, ended: {} }])).toBe(true);
+    expect(verifyConductCheckpointChain([], [{ network: "preprod", trust: three, mandates: { [checkpoint.mandateCommitment]: keys[0]!.publicKey }, ended: {} }])).toBe(false);
+    expect(verifyConductCheckpointChain(links.slice(1), [{ network: "preprod", trust: three, mandates: { [checkpoint.mandateCommitment]: keys[0]!.publicKey }, ended: {} }])).toBe(false);
+    expect(verifyConductCheckpointChain([links[0]!, { checkpoint: second, endorsements: quorum(second).slice(1) }], [{ network: "preprod", trust: three, mandates: { [checkpoint.mandateCommitment]: keys[0]!.publicKey }, ended: {} }])).toBe(false);
+    expect(verifyConductCheckpointChain([{ checkpoint, endorsements: [signBy(0, three)] }, links[1]!], [{ network: "preprod", trust: three, mandates: { [checkpoint.mandateCommitment]: keys[0]!.publicKey }, ended: {} }])).toBe(false);
+    expect(verifyConductCheckpointChain([links[1]!, links[0]!], [{ network: "preprod", trust: three, mandates: { [checkpoint.mandateCommitment]: keys[0]!.publicKey }, ended: {} }])).toBe(false);
   });
 });
 
