@@ -165,4 +165,21 @@ const confirmedHead = [
   ["K19_confirm_allowed_only_async", "guard.ts", asyncAppend, "      const returned = await sink(prepared.event, prepared.previous);\n      if (prepared.decision.allowed) confirmHead(returned, prepared.head);"],
 ];
 
-export const mutants = [...review, ...rereview, ...accounting, ...appendContract, ...skeptic, ...confirmedHead];
+// Checkpoint signing points must be canonical encodings of prime-order points, and a mandate's chain lies on the one
+// network its trust epoch pins. Relaxing noble's strict decoding (zip215: true, or fromHex(bytes, true)) is equivalent and
+// not listed: every non-canonical encoding names a small-order or mixed-order point, which the order checks refuse.
+const endorsementControls = [
+  ["S01_torsion_component_accepted", "checkpoint.ts", "if (point.isSmallOrder() || !point.isTorsionFree())", "if (point.isSmallOrder())"],
+  ["S02_small_order_accepted", "checkpoint.ts", "if (point.isSmallOrder() || !point.isTorsionFree())", "if (!point.isTorsionFree())"],
+  ["S03_signature_R_unchecked", "checkpoint.ts", "    requirePrimeOrderPoint(bytes.subarray(0, 32));\n", ""],
+  ["S04_roster_keys_unchecked", "checkpoint.ts", "  for (const key of publicKeys) requirePrimeOrderPoint(hex(key, 32));", "  for (const key of publicKeys) hex(key, 32);"],
+  ["S05_operator_key_unchecked", "checkpoint.ts", "    requirePrimeOrderPoint(hex(operatorPublicKey, 32));", "    hex(operatorPublicKey, 32);"],
+  ["S06_authorizing_key_unchecked", "checkpoint.ts", "  requirePrimeOrderPoint(hexToBytes(publicKey));\n", ""],
+  ["S07_undecodable_point_untyped", "checkpoint.ts", 'if (error instanceof Error) throw new TypeError("Invalid checkpoint signing point", { cause: error });', "if (error instanceof Error) throw error;"],
+  ["S08_follows_across_networks", "checkpoint.ts", "checkpoint.network === predecessor.network && ", ""],
+  ["S09_chain_network_unpinned", "checkpoint.ts", " || genesis.checkpoint.network !== epoch.network", ""],
+  ["S10_link_network_unpinned", "checkpoint.ts", " || checkpoint.network !== current.network", ""],
+  ["S11_epoch_network_unchecked", "checkpoint.ts", "      network: identifier(epoch.network),", "      network: epoch.network,"],
+];
+
+export const mutants = [...review, ...rereview, ...accounting, ...appendContract, ...skeptic, ...confirmedHead, ...endorsementControls];

@@ -39,9 +39,9 @@ const evidence = (d: ReplayDeployment, predecessor: ConductCheckpointLink | null
 const quorumOf = async (checkpoint: ConductCheckpointV1, d: ReplayDeployment, predecessor: ConductCheckpointLink | null = null): Promise<ConductCheckpointLink> =>
   ({ checkpoint, endorsements: await Promise.all(endorsers().slice(0, 2).map(e => endorse(build, e, checkpoint, evidence(d, predecessor)))) });
 
-// Every roster endorser refuses `checkpoint` with `refusal`, each before claiming its position.
-async function refusedByAll(checkpoint: ConductCheckpointV1, ev: ReplayRead, refusal: RegExp, label = "") {
-  for (const e of endorsers()) {
+// Every endorser of `signers` (the roster's by default) refuses `checkpoint` with `refusal`, each before claiming its position.
+async function refusedByAll(checkpoint: ConductCheckpointV1, ev: ReplayRead, refusal: RegExp, label = "", signers = endorsers()) {
+  for (const e of signers) {
     await expect(endorse(build, e, checkpoint, ev), label).rejects.toThrow(refusal);
     expect(e.claims, label).toBe(0);
   }
@@ -268,6 +268,8 @@ describe("an endorser signs a replay checkpoint only when the deployment's initi
       ["no predecessor", null], ["one endorsement", { ...link1, endorsements: link1.endorsements.slice(0, 1) }],
       ["a quorum over another root", { checkpoint: c1, endorsements: keys.slice(0, 2).map(({ publicKey, privateKey }) =>
         ({ publicKey, signature: sign(null, conductCheckpointDigest({ ...c1, end: { ...c1.end, spent: 1n } }, trust), privateKey).toString("hex") })) }],
+      ["a quorum over the predecessor on another network", { checkpoint: { ...c1, network: "preprod" }, endorsements: keys.slice(0, 2).map(({ publicKey, privateKey }) =>
+        ({ publicKey, signature: sign(null, conductCheckpointDigest({ ...c1, network: "preprod" }, trust), privateKey).toString("hex") })) }],
     ] as const) await refusedByAll(c2, evidence(second, predecessor), /predecessor/, label);
     const outsider = { ...endorsers()[0]!, publicKey: keyOf(9).publicKey };
     await expect(endorse(build, outsider, c1, evidence(first))).rejects.toThrow(/roster/);
@@ -358,7 +360,7 @@ describe("an endorser signs a replay checkpoint only when the deployment's initi
     for (const [label, operatorSigned] of [
       ["another key", operatorSignature(c, keyOf(31))], ["another body", operatorSignature(h)], ["none", ""], ["malformed", "zz"],
     ] as const) await refusedByAll(c, { ...evidence(fake), operatorSignature: operatorSigned }, /operator/, label);
-    for (const e of endorsersFor(world.mandate, [{ trust: TRUST, mandates: {}, ended: {} }])) {
+    for (const e of endorsersFor(world.mandate, [{ network: "undeployed", trust: TRUST, mandates: {}, ended: {} }])) {
       await expect(endorse(build, e, h, evidence(honest))).rejects.toThrow(/does not serve the checkpoint's mandate/);
       expect(e.claims).toBe(0);
     }
@@ -390,8 +392,19 @@ describe("an endorser signs a replay checkpoint only when the deployment's initi
     const d = await deployReplay(genesisCheckpoint(atomsOf(o0), [rootOf(o0)]), "replay", version);
     d.js(o0);
     const c = checkpointOf(d, 0n, CONDUCT_CHAIN_GENESIS_ROOT, CONDUCT_GENESIS_CURSOR);
-    for (const network of ["preprod", "mainnet"]) await refusedByAll({ ...c, network }, evidence(d), /not for the checkpoint's network/, network);
+    const pinning = (network: string) => endorsersFor(world.mandate, scheduleOf(world.mandate, TRUST, OPERATOR.publicKey, network));
+    for (const network of ["preprod", "mainnet"]) await refusedByAll({ ...c, network }, evidence(d), /not for the checkpoint's network/, network, pinning(network));
     await expect(endorse(build, endorsers()[0]!, c, evidence(d))).resolves.toMatchObject({ publicKey: keys[0]!.publicKey });
+  });
+
+  it.each(VERSIONS)("refuses on Ledger %s, before claiming, a checkpoint of another network than its trust epoch pins, though the deploy transaction is of the checkpoint's", async version => {
+    const [o0] = (await runCase(cumulative, 0)).map(e => stepOpeningOf(e, world)) as [StepOpening];
+    const d = await deployReplay(genesisCheckpoint(atomsOf(o0), [rootOf(o0)]), "replay", version);
+    d.js(o0);
+    const c = checkpointOf(d, 0n, CONDUCT_CHAIN_GENESIS_ROOT, CONDUCT_GENESIS_CURSOR);
+    for (const network of ["preprod", "mainnet"]) {
+      await refusedByAll(c, evidence(d), /another network than the one its trust epoch pins/, network, endorsersFor(world.mandate, scheduleOf(world.mandate, TRUST, OPERATOR.publicKey, network)));
+    }
   });
 
   it("refuses relabelled providers, run ids and measurements: unsigned by the operator, or after the endorser signed the honest labels (F2)", async () => {
@@ -503,14 +516,14 @@ describe("an endorser signs a replay checkpoint only when the deployment's initi
 
     it("F-A: the new roster refuses, before any claim, a fork of an ended mandate at the height the old roster endorsed; that history still verifies under its own epoch", async () => {
       const { o0, o1, d0, c0 } = await genesis();
-      const before: ConductTrustSchedule = [{ trust: P0, mandates: { [M]: OPERATOR.publicKey }, ended: {} }];
+      const before: ConductTrustSchedule = [{ network: "undeployed", trust: P0, mandates: { [M]: OPERATOR.publicKey }, ended: {} }];
       const old = endorsersFor(world.mandate, before, [A, B]);
       const link0 = { checkpoint: c0, endorsements: await Promise.all(old.map(e => endorse(build, e, c0, evidence(d0)))) };
       const x = await successorOf(c0, o0, o1);
       const linkX = { checkpoint: x.c, endorsements: await Promise.all(old.map(e => endorse(build, e, x.c, evidence(x.d, link0)))) };
       // The rotation pins where M stopped: at X.
-      const rotated: ConductTrustSchedule = [{ trust: P0, mandates: { [M]: OPERATOR.publicKey }, ended: { [M]: { height: 1n, chainDigest: conductChainDigest([c0, x.c]) } } },
-        { trust: P1, mandates: { [ELSEWHERE]: OPERATOR.publicKey }, ended: {} }];
+      const rotated: ConductTrustSchedule = [{ network: "undeployed", trust: P0, mandates: { [M]: OPERATOR.publicKey }, ended: { [M]: { height: 1n, chainDigest: conductChainDigest([c0, x.c]) } } },
+        { network: "undeployed", trust: P1, mandates: { [ELSEWHERE]: OPERATOR.publicKey }, ended: {} }];
       expect(verifyConductCheckpointChain([link0, linkX], rotated)).toBe(true);
       // The operator withholds X and authorizes Y at height 1.
       const y = { ...x.c, guardRunId: "fork" };
@@ -525,7 +538,7 @@ describe("an endorser signs a replay checkpoint only when the deployment's initi
 
     it("E2 and a kept key: a mandate the new epoch serves is endorsed from its genesis by the new roster, the kept key among them, and verifies", async () => {
       const { o0, o1, d0, c0 } = await genesis();
-      const rotated: ConductTrustSchedule = [{ trust: P0, mandates: { [ELSEWHERE]: OPERATOR.publicKey }, ended: { [ELSEWHERE]: null } }, { trust: P1, mandates: { [M]: OPERATOR.publicKey }, ended: {} }];
+      const rotated: ConductTrustSchedule = [{ network: "undeployed", trust: P0, mandates: { [ELSEWHERE]: OPERATOR.publicKey }, ended: { [ELSEWHERE]: null } }, { network: "undeployed", trust: P1, mandates: { [M]: OPERATOR.publicKey }, ended: {} }];
       const current = endorsersFor(world.mandate, rotated, [A, D]);
       const link0 = { checkpoint: c0, endorsements: await Promise.all(current.map(e => endorse(build, e, c0, evidence(d0)))) };
       const one = await successorOf(c0, o0, o1);
@@ -540,7 +553,7 @@ describe("an endorser signs a replay checkpoint only when the deployment's initi
       const d0 = await deployReplay(genesisCheckpoint(atomsOf(a), [rootOf(a)]));
       d0.js(a);
       const c0 = checkpointOf(d0, 0n, CONDUCT_CHAIN_GENESIS_ROOT, CONDUCT_GENESIS_CURSOR);
-      const rotated: ConductTrustSchedule = [{ trust: P0, mandates: { [ELSEWHERE]: OPERATOR.publicKey }, ended: { [ELSEWHERE]: null } }, { trust: P1, mandates: { [M]: OPERATOR.publicKey }, ended: {} }];
+      const rotated: ConductTrustSchedule = [{ network: "undeployed", trust: P0, mandates: { [ELSEWHERE]: OPERATOR.publicKey }, ended: { [ELSEWHERE]: null } }, { network: "undeployed", trust: P1, mandates: { [M]: OPERATOR.publicKey }, ended: {} }];
       const forged: ConductCheckpointV1 = { ...c0, height: 1n, predecessorRoot: conductCheckpointRoot(c0), start: c0.end, end: { ...c0.end, spent: 0n }, contractAddress: "cd".repeat(32) };
       const forgedLink = { checkpoint: forged, endorsements: [signBy(B, forged, P0), signBy(C, forged, P0)] };
       const two = await successorOf(forged, a, b);
@@ -549,13 +562,13 @@ describe("an endorser signs a replay checkpoint only when the deployment's initi
 
     it("refuses, before any claim, a restart of an ended mandate and a mandate no epoch serves, and takes the operator key from the current epoch", async () => {
       const { d0, c0 } = await genesis();
-      const ended: ConductTrustSchedule = [{ trust: P0, mandates: { [M]: OPERATOR.publicKey }, ended: { [M]: null } }, { trust: P1, mandates: {}, ended: {} }];
+      const ended: ConductTrustSchedule = [{ network: "undeployed", trust: P0, mandates: { [M]: OPERATOR.publicKey }, ended: { [M]: null } }, { network: "undeployed", trust: P1, mandates: {}, ended: {} }];
       await refusedBy(endorsersFor(world.mandate, ended, [A, D, E]), c0, evidence(d0), /belongs to an ended trust epoch/);
-      const unserved: ConductTrustSchedule = [{ trust: P0, mandates: { [ELSEWHERE]: OPERATOR.publicKey }, ended: { [ELSEWHERE]: null } }, { trust: P1, mandates: { [ELSEWHERE.replace(/ab/g, "ac")]: OPERATOR.publicKey }, ended: {} }];
+      const unserved: ConductTrustSchedule = [{ network: "undeployed", trust: P0, mandates: { [ELSEWHERE]: OPERATOR.publicKey }, ended: { [ELSEWHERE]: null } }, { network: "undeployed", trust: P1, mandates: { [ELSEWHERE.replace(/ab/g, "ac")]: OPERATOR.publicKey }, ended: {} }];
       await refusedBy(endorsersFor(world.mandate, unserved, [A, D, E]), c0, evidence(d0), /does not serve the checkpoint's mandate/);
       // The current epoch names another operator for the mandate: OPERATOR's authorization is refused, that operator's signs.
       const other = keyOf(46);
-      const reassigned: ConductTrustSchedule = [{ trust: P0, mandates: { [ELSEWHERE]: OPERATOR.publicKey }, ended: { [ELSEWHERE]: null } }, { trust: P1, mandates: { [M]: other.publicKey }, ended: {} }];
+      const reassigned: ConductTrustSchedule = [{ network: "undeployed", trust: P0, mandates: { [ELSEWHERE]: OPERATOR.publicKey }, ended: { [ELSEWHERE]: null } }, { network: "undeployed", trust: P1, mandates: { [M]: other.publicKey }, ended: {} }];
       await refusedBy(endorsersFor(world.mandate, reassigned, [A, D]), c0, evidence(d0), /signature of its mandate's operator/);
       const [eA] = endorsersFor(world.mandate, reassigned, [A]);
       await expect(endorse(build, eA!, c0, { ...evidence(d0), operatorSignature: operatorSignature(c0, other) })).resolves.toMatchObject({ publicKey: A.publicKey });
@@ -566,7 +579,7 @@ describe("an endorser signs a replay checkpoint only when the deployment's initi
       const one = await successorOf(c0, o0, o1);
       // A small-order point is well formed hex but no valid key: validating any of these would refuse the whole schedule.
       const schedule: ConductTrustSchedule = [{
-        trust: P1, ended: {}, mandates: {
+        network: "undeployed", trust: P1, ended: {}, mandates: {
           [M]: OPERATOR.publicKey,
           ...Object.fromEntries(Array.from({ length: 3000 }, (_, i) => [createHash("sha256").update(`m${i}`).digest("hex"), "00".repeat(32)])),
         },

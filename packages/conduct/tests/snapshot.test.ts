@@ -16,8 +16,8 @@ const keyOf = (seed: number) => {
 const keys = [1, 2, 3, 4].map(keyOf);
 const trust: ConductCheckpointTrust = { publicKeys: keys.slice(0, 3).map(k => k.publicKey), threshold: 2 };
 // A one-epoch schedule under `policy` serving the fixture checkpoints' mandate.
-const under = (policy: ConductCheckpointTrust): ConductTrustSchedule => [{ trust: policy, mandates: { ["22".repeat(32)]: keys[3]!.publicKey }, ended: {} }];
-const schedule: ConductTrustSchedule = [{ trust, mandates: { ["22".repeat(32)]: keys[3]!.publicKey }, ended: {} }];
+const under = (policy: ConductCheckpointTrust): ConductTrustSchedule => [{ network: "preprod", trust: policy, mandates: { ["22".repeat(32)]: keys[3]!.publicKey }, ended: {} }];
+const schedule: ConductTrustSchedule = [{ network: "preprod", trust, mandates: { ["22".repeat(32)]: keys[3]!.publicKey }, ended: {} }];
 const checkpoint: ConductCheckpointV1 = {
   network: "preprod", contractAddress: "11".repeat(32), provider: "vm-test", guardRunId: "run-1",
   mandateCommitment: "22".repeat(32), height: 0n, predecessorRoot: CONDUCT_CHAIN_GENESIS_ROOT, start: CONDUCT_GENESIS_CURSOR,

@@ -43,29 +43,33 @@ const serving = (...mandates: string[]) => Object.fromEntries(mandates.map(manda
 // The tip a rotation pins for an ended mandate whose verified chain is `chain`.
 const endedAt = (chain: readonly ConductCheckpointV1[]) => ({ height: chain.at(-1)!.height, chainDigest: conductChainDigest(chain) });
 // M never started under P0.
-const ROTATED: ConductTrustSchedule = [{ trust: P0, mandates: serving(M), ended: { [M]: null } }, { trust: P1, mandates: serving(N), ended: {} }];
+const ROTATED: ConductTrustSchedule = [{ network: "preprod", trust: P0, mandates: serving(M), ended: { [M]: null } }, { network: "preprod", trust: P1, mandates: serving(N), ended: {} }];
 
 describe("trust schedule: each epoch serves its own mandates, and a rotation ends the outgoing epoch's", () => {
   it("validates a schedule: at least one epoch, each policy and each mandate in exactly one epoch, operator keys well formed", () => {
     expect(snapshotConductTrustSchedule(ROTATED)).toEqual(ROTATED);
-    expect(snapshotConductTrustSchedule([{ trust: P0, mandates: {}, ended: {} }])).toHaveLength(1);
+    expect(snapshotConductTrustSchedule([{ network: "preprod", trust: P0, mandates: {}, ended: {} }])).toHaveLength(1);
     const invalid: Record<string, unknown> = {
       empty: [],
-      "F-B: a mandate in two epochs": [{ trust: P0, mandates: serving(M), ended: { [M]: null } }, { trust: P1, mandates: serving(N), ended: { [N]: null } }, { trust: R2, mandates: serving(M), ended: {} }],
-      "a mandate in the next epoch": [{ trust: P0, mandates: serving(M), ended: { [M]: null } }, { trust: P1, mandates: serving(M), ended: {} }],
-      "a repeated policy": [{ trust: P0, mandates: serving(M), ended: { [M]: null } }, { trust: P1, mandates: {}, ended: {} }, { trust: P0, mandates: serving(N), ended: {} }],
-      "an ended epoch without its mandate's tip": [{ trust: P0, mandates: serving(M, N), ended: { [M]: null } }, { trust: P1, mandates: {}, ended: {} }],
-      "a tip for a mandate the epoch does not serve": [{ trust: P0, mandates: serving(M), ended: { [M]: null, [N]: null } }, { trust: P1, mandates: {}, ended: {} }],
-      "a tip in the current epoch": [{ trust: P0, mandates: serving(M), ended: { [M]: null } }],
-      "a missing ended map": [{ trust: P0, mandates: serving(M) }],
-      "a numeric tip height": [{ trust: P0, mandates: serving(M), ended: { [M]: { height: 0, chainDigest: "ab".repeat(32) } } }, { trust: P1, mandates: {}, ended: {} }],
-      "an uppercase chain digest": [{ trust: P0, mandates: serving(M), ended: { [M]: { height: 0n, chainDigest: "AB".repeat(32) } } }, { trust: P1, mandates: {}, ended: {} }],
-      "an extra tip field": [{ trust: P0, mandates: serving(M), ended: { [M]: { height: 0n, chainDigest: "ab".repeat(32), root: "ab".repeat(32) } } }, { trust: P1, mandates: {}, ended: {} }],
-      "an anchored epoch": [{ trust: P0, anchors: {}, closed: [] }],
-      "an extra epoch field": [{ trust: P0, mandates: {}, ended: {}, closed: [] }],
-      "a malformed mandate": [{ trust: P0, mandates: { [M.toUpperCase().replace(/7/g, "A")]: OPERATOR }, ended: {} }],
-      "a malformed operator key": [{ trust: P0, mandates: { [M]: OPERATOR.toUpperCase() }, ended: {} }],
-      "an invalid policy": [{ trust: { ...P0, threshold: 1 }, mandates: {}, ended: {} }],
+      "F-B: a mandate in two epochs": [{ network: "preprod", trust: P0, mandates: serving(M), ended: { [M]: null } }, { network: "preprod", trust: P1, mandates: serving(N), ended: { [N]: null } }, { network: "preprod", trust: R2, mandates: serving(M), ended: {} }],
+      "a mandate in the next epoch": [{ network: "preprod", trust: P0, mandates: serving(M), ended: { [M]: null } }, { network: "preprod", trust: P1, mandates: serving(M), ended: {} }],
+      "a repeated policy": [{ network: "preprod", trust: P0, mandates: serving(M), ended: { [M]: null } }, { network: "preprod", trust: P1, mandates: {}, ended: {} }, { network: "preprod", trust: P0, mandates: serving(N), ended: {} }],
+      "an ended epoch without its mandate's tip": [{ network: "preprod", trust: P0, mandates: serving(M, N), ended: { [M]: null } }, { network: "preprod", trust: P1, mandates: {}, ended: {} }],
+      "a tip for a mandate the epoch does not serve": [{ network: "preprod", trust: P0, mandates: serving(M), ended: { [M]: null, [N]: null } }, { network: "preprod", trust: P1, mandates: {}, ended: {} }],
+      "a tip in the current epoch": [{ network: "preprod", trust: P0, mandates: serving(M), ended: { [M]: null } }],
+      "a missing ended map": [{ network: "preprod", trust: P0, mandates: serving(M) }],
+      "a numeric tip height": [{ network: "preprod", trust: P0, mandates: serving(M), ended: { [M]: { height: 0, chainDigest: "ab".repeat(32) } } }, { network: "preprod", trust: P1, mandates: {}, ended: {} }],
+      "an uppercase chain digest": [{ network: "preprod", trust: P0, mandates: serving(M), ended: { [M]: { height: 0n, chainDigest: "AB".repeat(32) } } }, { network: "preprod", trust: P1, mandates: {}, ended: {} }],
+      "an extra tip field": [{ network: "preprod", trust: P0, mandates: serving(M), ended: { [M]: { height: 0n, chainDigest: "ab".repeat(32), root: "ab".repeat(32) } } }, { network: "preprod", trust: P1, mandates: {}, ended: {} }],
+      "an anchored epoch": [{ network: "preprod", trust: P0, anchors: {}, closed: [] }],
+      "an extra epoch field": [{ network: "preprod", trust: P0, mandates: {}, ended: {}, closed: [] }],
+      "a malformed mandate": [{ network: "preprod", trust: P0, mandates: { [M.toUpperCase().replace(/7/g, "A")]: OPERATOR }, ended: {} }],
+      "a malformed operator key": [{ network: "preprod", trust: P0, mandates: { [M]: OPERATOR.toUpperCase() }, ended: {} }],
+      "an invalid policy": [{ network: "preprod", trust: { ...P0, threshold: 1 }, mandates: {}, ended: {} }],
+      "an epoch without a network": [{ trust: P0, mandates: serving(M), ended: {} }],
+      "an empty network": [{ network: "", trust: P0, mandates: serving(M), ended: {} }],
+      "a network with a space": [{ network: "pre prod", trust: P0, mandates: serving(M), ended: {} }],
+      "a network that is no string": [{ network: 1, trust: P0, mandates: serving(M), ended: {} }],
     };
     const c = genesisOf(M);
     for (const [label, schedule] of Object.entries(invalid)) {
@@ -78,8 +82,8 @@ describe("trust schedule: each epoch serves its own mandates, and a rotation end
     const [c0, x] = chainOf(M, 2) as [ConductCheckpointV1, ConductCheckpointV1];
     const y = next(c0, 8n);
     const history = linked([c0, x], [P0, P0]);
-    expect(verifyConductCheckpointChain(history, [{ trust: P0, mandates: serving(M), ended: {} }])).toBe(true);
-    const pinned: ConductTrustSchedule = [{ trust: P0, mandates: serving(M), ended: { [M]: endedAt([c0, x]) } }, ROTATED[1]!];
+    expect(verifyConductCheckpointChain(history, [{ network: "preprod", trust: P0, mandates: serving(M), ended: {} }])).toBe(true);
+    const pinned: ConductTrustSchedule = [{ network: "preprod", trust: P0, mandates: serving(M), ended: { [M]: endedAt([c0, x]) } }, ROTATED[1]!];
     expect(verifyConductCheckpointChain(history, pinned)).toBe(true);
     for (const fork of [linked([c0, y], [P0, P1]), linked([c0, y], [P1, P1]), linked([c0, y], [P0, P0])]) expect(verifyConductCheckpointChain(fork, pinned)).toBe(false);
   });
@@ -92,6 +96,32 @@ describe("trust schedule: each epoch serves its own mandates, and a rotation end
     expect(verifyConductCheckpointChain([...linked(chain.slice(0, 1), [P1]), ...linked(chainOf(M, 2).slice(1), [P1])], ROTATED)).toBe(false);
   });
 
+  it("verifies a chain only on the network its epoch pins, one network per chain, each epoch pinning its own", () => {
+    const chain = chainOf(N, 3);
+    const on = (network: string) => chain.map(c => ({ ...c, network }));
+    const pinning = (network: string): ConductTrustSchedule => [ROTATED[0]!, { ...ROTATED[1]!, network }];
+    expect(verifyConductCheckpointChain(linked(on("undeployed"), [P1, P1, P1]), pinning("undeployed"))).toBe(true);
+    expect(verifyConductCheckpointChain(linked(on("undeployed"), [P1, P1, P1]), pinning("preprod"))).toBe(false);
+    expect(verifyConductCheckpointChain(linked(on("mainnet"), [P1, P1, P1]), pinning("preprod"))).toBe(false);
+    const [h0, h1, h2] = on("undeployed") as [ConductCheckpointV1, ConductCheckpointV1, ConductCheckpointV1];
+    for (const [label, mixed] of Object.entries({
+      "genesis on undeployed, then preprod": [h0, { ...h1, network: "preprod" }, { ...h2, network: "preprod" }],
+      "preprod with one undeployed link": [{ ...h0, network: "preprod" }, h1, { ...h2, network: "preprod" }],
+      "preprod, then mainnet": [{ ...h0, network: "preprod" }, { ...h1, network: "preprod" }, { ...h2, network: "mainnet" }],
+    })) {
+      expect(verifyConductCheckpointChain(linked(mixed, [P1, P1, P1]), pinning("preprod")), label).toBe(false);
+      expect(verifyConductCheckpointChain(linked(mixed, [P1, P1, P1]), pinning("undeployed")), label).toBe(false);
+    }
+    expect(verifyConductCheckpoint(h0, pinning("undeployed"), quorum(h0, P1), null)).toBe(true);
+    expect(verifyConductCheckpoint(h0, pinning("preprod"), quorum(h0, P1), null)).toBe(false);
+    expect(verifyConductCheckpoint(h1, pinning("preprod"), quorum(h1, P1), h0)).toBe(false);
+    const preprodHistory = chainOf(M, 2);
+    const ended: ConductTrustSchedule = [{ network: "preprod", trust: P0, mandates: serving(M), ended: { [M]: endedAt(preprodHistory) } }, { ...ROTATED[1]!, network: "undeployed" }];
+    expect(verifyConductCheckpointChain(linked(preprodHistory, [P0, P0]), ended)).toBe(true);
+    expect(verifyConductCheckpointChain(linked(on("undeployed"), [P1, P1, P1]), ended)).toBe(true);
+    expect(verifyConductCheckpointChain(linked(chain, [P1, P1, P1]), ended)).toBe(false);
+  });
+
   it("a key kept across a rotation keeps its body claim, but its old-policy signature never counts under the new policy", () => {
     const [c0] = chainOf(N, 1) as [ConductCheckpointV1];
     expect(Buffer.from(conductCheckpointDigest(c0, P0)).equals(Buffer.from(conductCheckpointDigest(c0, P1)))).toBe(false);
@@ -102,7 +132,7 @@ describe("trust schedule: each epoch serves its own mandates, and a rotation end
 
   it("P1: validates the schedule once per call, so verification is linear in links whatever the schedule's length", () => {
     const many: ConductTrustSchedule = Array.from({ length: 30 }, (_, e) => ({
-      trust: { publicKeys: Array.from({ length: 7 }, (_, i) => keyOf(10 + e + i).publicKey), threshold: 4 },
+      network: "preprod", trust: { publicKeys: Array.from({ length: 7 }, (_, i) => keyOf(10 + e + i).publicKey), threshold: 4 },
       mandates: e === 29 ? serving(N) : serving(((e + 16).toString(16)).repeat(32)),
       ended: e === 29 ? {} : { [((e + 16).toString(16)).repeat(32)]: null },
     }));
@@ -114,7 +144,7 @@ describe("trust schedule: each epoch serves its own mandates, and a rotation end
       expect(verifyConductCheckpointChain(chain, schedule)).toBe(true);
       return performance.now() - start;
     };
-    const one = timed([{ trust: last, mandates: serving(N), ended: {} }]);
+    const one = timed([{ network: "preprod", trust: last, mandates: serving(N), ended: {} }]);
     const thirty = timed(many);
     expect(thirty).toBeLessThan(3 * one + 500);
   });
@@ -123,7 +153,7 @@ describe("trust schedule: each epoch serves its own mandates, and a rotation end
     // M's honest chain, heights 0..2, endorsed under P0 before the rotation, which pins its tip; K1 and K2 (B, C) are retired.
     const [h0, h1, h2] = chainOf(M, 3) as [ConductCheckpointV1, ConductCheckpointV1, ConductCheckpointV1];
     const honest = linked([h0, h1, h2], [P0, P0, P0]);
-    const schedule: ConductTrustSchedule = [{ trust: P0, mandates: serving(M), ended: { [M]: endedAt([h0, h1, h2]) } }, { trust: P1, mandates: serving(N), ended: {} }];
+    const schedule: ConductTrustSchedule = [{ network: "preprod", trust: P0, mandates: serving(M), ended: { [M]: endedAt([h0, h1, h2]) } }, { network: "preprod", trust: P1, mandates: serving(N), ended: {} }];
     const retired = (c: ConductCheckpointV1, signers: number[]): ConductCheckpointLink =>
       ({ checkpoint: c, endorsements: signers.map(i => ({ publicKey: K[i]!.publicKey, signature: sign(null, conductCheckpointDigest(c, P0), K[i]!.privateKey).toString("hex") })) });
 
@@ -172,7 +202,7 @@ describe("trust schedule: each epoch serves its own mandates, and a rotation end
     });
 
     it("verifies no chain of a mandate that ended without starting", () => {
-      const never: ConductTrustSchedule = [{ trust: P0, mandates: serving(M), ended: { [M]: null } }, schedule[1]!];
+      const never: ConductTrustSchedule = [{ network: "preprod", trust: P0, mandates: serving(M), ended: { [M]: null } }, schedule[1]!];
       expect(verifyConductCheckpointChain(honest, never)).toBe(false);
       expect(verifyConductCheckpointChain(honest.slice(0, 1), never)).toBe(false);
     });
@@ -188,7 +218,7 @@ describe("trust schedule: each epoch serves its own mandates, and a rotation end
   it("F2: validates no operator key while validating a schedule, so a call's key checks do not grow with the schedule's mandates", () => {
     const calls = vi.spyOn(ed25519.Point, "fromHex");
     const scheduleWith = (count: number): ConductTrustSchedule => [{
-      trust: P1, mandates: Object.fromEntries([N, ...Array.from({ length: count }, (_, i) => createHash("sha256").update(`m${i}`).digest("hex"))].map(m => [m, OPERATOR])), ended: {},
+      network: "preprod", trust: P1, mandates: Object.fromEntries([N, ...Array.from({ length: count }, (_, i) => createHash("sha256").update(`m${i}`).digest("hex"))].map(m => [m, OPERATOR])), ended: {},
     }];
     const chain = linked(chainOf(N, 3), [P1, P1, P1]);
     const counted = (schedule: ConductTrustSchedule) => {
