@@ -44,9 +44,9 @@ async function bounded(stream: ReadableStream<Uint8Array> | null): Promise<Buffe
 // prefix, which keeps other local accounts from borrowing the credential while it runs. It
 // carries request and answer bodies of at most RELAY_MAX_BODY_BYTES. At peak a request holds
 // about four times that for its body (the chunks, their joined copy and fetch's two copies) and
-// twice for its answer, and nothing bounds the total across concurrent requests. It answers 502
-// when an indexer's whole answer takes longer than `timeoutMs`, a whole number of milliseconds
-// from 1 to 2^31 - 1, the longest Node's timers wait.
+// two to two and a half times for its answer, and nothing bounds the total across concurrent
+// requests. It answers 502 when an indexer's whole answer takes longer than `timeoutMs`, a
+// whole number of milliseconds from 1 to 2^31 - 1, the longest Node's timers wait.
 export async function credentialRelay(endpoints: SourceEndpoints, timeoutMs = RELAY_TIMEOUT_MS): Promise<WalletTransport> {
   if (!Number.isSafeInteger(timeoutMs) || timeoutMs < 1 || timeoutMs > 2 ** 31 - 1) {
     throw new RangeError(`credentialRelay timeoutMs must be a whole number of milliseconds from 1 to ${2 ** 31 - 1}`);

@@ -1,5 +1,6 @@
 import { afterAll, describe, expect, it } from "vitest";
-import { createServer, type IncomingHttpHeaders, type RequestListener } from "node:http";
+import { randomBytes } from "node:crypto";
+import { createServer, request, type IncomingHttpHeaders, type RequestListener } from "node:http";
 import { connect, type AddressInfo } from "node:net";
 import { credentialRelay, RELAY_MAX_BODY_BYTES, RELAY_TIMEOUT_MS } from "../src/relay.js";
 
@@ -141,6 +142,23 @@ describe("credentialRelay", () => {
     expect(await ask(relay, new Uint8Array(RELAY_MAX_BODY_BYTES + 1))).toBe(`413 request body exceeds ${RELAY_MAX_BODY_BYTES} bytes`);
     expect(forwarded).toBe(1);
     expect(await ask(relay)).toBe("200 {}");
+  });
+
+  it("forwards a request body sent in uneven writes byte for byte, in order", async () => {
+    const parts = [randomBytes(3 * 1024 * 1024), Buffer.from("seam!"), randomBytes(2 * 1024 * 1024)];
+    const received: Buffer[] = [];
+    const relay = await relayedTo((req, res) => {
+      req.on("data", (c: Buffer) => received.push(c));
+      req.on("end", () => res.writeHead(200).end("{}"));
+    });
+    const status = await new Promise<number | undefined>((resolve, reject) => {
+      const req = request(relay.indexerHttpUrl, { method: "POST" }, (res) => res.resume().on("end", () => resolve(res.statusCode)));
+      req.on("error", reject);
+      for (const part of parts) req.write(part);
+      req.end();
+    });
+    expect(status).toBe(200);
+    expect(Buffer.concat(received).equals(Buffer.concat(parts))).toBe(true);
   });
 
   it("relays an answer of exactly 64 MiB and refuses one byte more with a 502, relaying none of it", async () => {
