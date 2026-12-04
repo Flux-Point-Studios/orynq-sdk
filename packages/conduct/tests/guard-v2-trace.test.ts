@@ -83,8 +83,28 @@ describe("a guard event's type is read once", () => {
 describe("one dedicated trace per mandate's v2 guard run, checked before the append", () => {
   it("accepts a run of consecutive guard sequences, starting at any sequence in an empty trace", async () => {
     const { run, sink } = await trace();
-    for (const seq of [4n, 5n, 6n]) await sink(v2(seq));
+    for (const seq of [4n, 5n, 6n]) await expect(sink(v2(seq)), String(seq)).resolves.toMatchObject({ kind: "custom", eventType: GUARD_EVENT_V2_CUSTOM_KIND });
     expect((run.events as CustomEvent[]).map(event => event.data.seq)).toEqual(["00000000000000000004", "00000000000000000005", "00000000000000000006"]);
+  });
+
+  it("reads every field of a v2 event once, accepted after a recorded predecessor, and records it under that one copy", async () => {
+    const { run, sink } = await trace();
+    await expect(sink(v2(0n))).resolves.toMatchObject({ kind: "custom" });
+    const gets = new Map<string, number>();
+    const counted = <T extends object>(target: T, prefix: string): T => new Proxy(target, {
+      get: (object, key, receiver) => {
+        gets.set(`${prefix}${String(key)}`, (gets.get(`${prefix}${String(key)}`) ?? 0) + 1);
+        return Reflect.get(object, key, receiver);
+      },
+    });
+    const { action, ...rest } = v2(1n);
+    const event = counted({ ...rest, action: counted({ ...action }, "action.") }, "");
+    const traced = await sink(event as GuardEvent) as CustomEvent;
+    expect(traced.data.seq).toBe("00000000000000000001");
+    expect([...gets.keys()].sort()).toEqual([...Object.keys(rest), "action", ...Object.keys(action).map(key => `action.${key}`)].sort());
+    expect([...gets].filter(([, reads]) => reads !== 1)).toEqual([]);
+    await expect(sink(v2(2n))).resolves.toMatchObject({ kind: "custom" });
+    expect(run.events).toHaveLength(3);
   });
 
   it("refuses a guard event after a custom event that only claims the v2 label and the mandate, and leaves the trace as it was", async () => {
@@ -122,6 +142,15 @@ describe("one dedicated trace per mandate's v2 guard run, checked before the app
     await mixed.sink({ type: "orynq.conduct.guard.action.v1", ...fields(0n, actionDigestHex(payment)) } as GuardEvent);
     await expect(mixed.sink(v2(1n))).rejects.toThrow(REFUSAL);
     expect([other.run.events.length, mixed.run.events.length]).toEqual([1, 1]);
+  });
+
+  it("refuses the first guard event of an empty trace when another append was queued first, and every later one", async () => {
+    const { run, span, sink } = await trace();
+    const racing = foreign(run, span);
+    await expect(sink(v2(0n))).rejects.toThrow(REFUSAL);
+    await racing;
+    await expect(sink(v2(1n))).rejects.toThrow(REFUSAL);
+    await expect(sink(v2(0n))).rejects.toThrow(REFUSAL);
   });
 
   it("refuses for good a trace where a concurrent append landed before the guard event", async () => {

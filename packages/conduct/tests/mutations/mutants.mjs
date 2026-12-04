@@ -210,6 +210,11 @@ const guardV2Review = [
   ["X05_trace_event_reads_type_twice", "events.ts", traceVisibility, "...fieldsOf(snapshotGuardEvent(event), context.visibility), data: guardEventData(event) };"],
   ["X06_v2_denial_rule_unchecked", "events.ts", "if (kind.denial && (typeof reason", "if (kind.denial && kind.version === 1 && (typeof reason"],
   ["X07_v2_action_may_carry_denial_keys", "events.ts", "if (!kind.denial && DENIAL_KEYS", "if (!kind.denial && kind.version === 1 && DENIAL_KEYS"],
+  ["N10_postcheck_skipped_on_empty", "events.ts", "      if (at < 0 || run.events[at - 1] !== previous) throw new Error(DEDICATED_TRACE);", "      if (previous !== undefined && (at < 0 || run.events[at - 1] !== previous)) throw new Error(DEDICATED_TRACE);"],
+  ["N13a_precheck_rereads_source", "events.ts", "      previous = dedicatedPredecessor(run, event);", "      previous = dedicatedPredecessor(run, source);"],
+  ["N13b_record_rereads_source", "events.ts", "recordedV2Events.set(traced, { mandateCommitment: event.mandateCommitment, seq: event.seq });", "recordedV2Events.set(traced, { mandateCommitment: source.mandateCommitment, seq: source.seq });"],
+  ["N17_v2_data_resnapshots_source", "events.ts", "    return addEvent(run, spanId, fieldsOf(event, visibility)).then(traced => {", "    return addEvent(run, spanId, fieldsOf(snapshotGuardEvent(source), visibility)).then(traced => {"],
+  ["N18_empty_trace_refused", "events.ts", "  if (last === undefined) return undefined;", "  if (last === undefined) throw new Error(DEDICATED_TRACE);"],
 ];
 
 export const mutants = [...review, ...rereview, ...accounting, ...appendContract, ...skeptic, ...confirmedHead, ...endorsementControls, ...guardV2, ...guardV2Review];
