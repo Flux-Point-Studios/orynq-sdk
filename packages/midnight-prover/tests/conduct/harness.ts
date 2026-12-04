@@ -10,7 +10,7 @@ import { withFixtureProof } from "../fixture-prover.js";
 
 const managed = resolve(import.meta.dirname, "../../conduct-managed");
 const circuits = resolve(import.meta.dirname, "../../circuits/conduct");
-const ASSERT_CALL = "__compactRuntime.assert(";
+export const ASSERT_CALL = "__compactRuntime.assert(";
 export const CAST_FAILED = "cast from Field or Uint value to smaller Uint value failed";
 // compactc's runtime check of a narrowing cast, which the ZKIR holds as a bit bound.
 const NARROWING_CAST = new RegExp(String.raw`if \((\w+) > \d+n\) \{\s*throw new __compactRuntime\.CompactError\('[^']*: ${CAST_FAILED}: ' \+ \1 \+ ' is greater than \d+'\);\s*\}`, "g");

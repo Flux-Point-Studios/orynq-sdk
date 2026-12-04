@@ -12,11 +12,20 @@ import { addSpan, createTrace } from "@fluxpointstudios/orynq-sdk-process-trace"
 import { loadUnit, prepareStatefulCheck, type UnitModule } from "./harness.js";
 import { stepOpeningOf, stepWitnessFunctions, type StepOpening, type StepWorld } from "./steps.js";
 
-/** The discrimination mutants of the replay unit; replay-mutants.test.ts kills each one. */
+/**
+ * The replay mutants that change only the shape of the transcript, never a judgment or a ledger write; replay-mutants.test.ts
+ * requires each to survive every case, so no kill rests on shape alone.
+ */
+export const REPLAY_EQUIVALENT_MUTANTS = ["replay_complete_bound_equivalent"];
+
+/** The mutants of the replay unit; replay-mutants.test.ts kills each one but the equivalent ones. */
 export const REPLAY_MUTANTS = [
   "replay_trace_unordered", "replay_clock_unordered", "replay_guard_clock_unordered", "replay_window_unordered", "replay_start_spend_dropped",
   "replay_start_sequence_dropped", "replay_start_trace_floor_dropped", "replay_start_window_dropped", "replay_start_clock_dropped",
-  "replay_start_guard_clock_dropped", "replay_start_root_dropped", "replay_sealed_start_dropped",
+  "replay_start_guard_clock_dropped", "replay_start_root_dropped", "replay_sealed_start_dropped", "replay_count_empty", "replay_count_unbounded",
+  "replay_complete_unchecked", "replay_sequence_unchecked", "replay_mandate_unchecked", "replay_prev_root_unchecked", "replay_root_unchecked",
+  "replay_window_reset_always", "replay_window_reset_never", "replay_prior_spend_unchecked", "replay_charge_on_denial", "replay_charge_dropped",
+  ...REPLAY_EQUIVALENT_MUTANTS,
 ];
 
 /** The first checkpoint of a mandate's chain, at the genesis cursor. */
@@ -66,14 +75,31 @@ export async function deployState(state: L8.ContractState | L9.ContractState, un
       current = next;
       return ledgerOf(next);
     },
-    async zk(o: StepOpening, claim = {}) {
+    // `prover`, the deployment's unit unless named, writes the step's transcript and its own ZKIR checks it.
+    async zk(o: StepOpening, claim = {}, prover = unit) {
       const asLedger8 = new L8.ContractState();
       asLedger8.data = new L8.ChargedState(L8.StateValue.decode(current.data.state.encode() as never));
-      return (await prepareStatefulCheck(unit, o.circuit, stepWitnessFunctions(o.witnesses), [{ ...o.statement, ...claim }], asLedger8, address, coin)).check();
+      return (await prepareStatefulCheck(prover, o.circuit, stepWitnessFunctions(o.witnesses), [{ ...o.statement, ...claim }], asLedger8, address, coin)).check();
     },
   };
 }
 export type ReplayDeployment = Awaited<ReturnType<typeof deployState>>;
+
+/**
+ * The ledger state `unit`'s constructor writes when called directly for a genesis checkpoint of `atoms` that pins `roots`
+ * behind a size of `count`, on `ledgerVersion`. replayDeployState refuses any size but its number of targets before the
+ * constructor runs.
+ */
+export async function constructedReplay(ledgerVersion: ReplayLedger, unit: string, atoms: Uint8Array, roots: readonly Uint8Array[], count: bigint): Promise<L9.ContractState> {
+  const { Contract } = await loadUnit(unit) as unknown as ReplayContract;
+  const { traceRoot, ...counters } = CONDUCT_GENESIS_CURSOR;
+  const constructed = new Contract(stepWitnessFunctions({})).initialState(runtime.createConstructorContext(undefined, "00".repeat(32)), atoms, 0n,
+    Buffer.from(CONDUCT_CHAIN_GENESIS_ROOT, "hex"), { traceRoot: Buffer.from(traceRoot, "hex"), ...counters }, roots, count);
+  const lib = LEDGERS[ledgerVersion];
+  const state = new lib.ContractState();
+  state.data = new lib.ChargedState(lib.StateValue.decode(constructed.currentContractState.data.state.encode() as never));
+  return state;
+}
 
 /** A local deployment, on Ledger 8 unless named, of the deploy state `replayDeployState` makes for `checkpoint` from `unit`. */
 export async function deployReplay(checkpoint: ReplayCheckpoint, unit = "replay", ledgerVersion: ReplayLedger = 8): Promise<ReplayDeployment> {
