@@ -1,4 +1,5 @@
-import { bytesToHex, concatBytes } from "./bytes.js";
+import { allowlistLeaf } from "./allowlist.js";
+import { bytesToHex, concatBytes, hexToBytes } from "./bytes.js";
 import { cborEncode, type CborValue } from "./cbor.js";
 import { MandateError } from "./errors.js";
 import { createHash } from "node:crypto";
@@ -71,4 +72,31 @@ export function actionDigest(action: GuardAction): Uint8Array {
 
 export function actionDigestHex(action: GuardAction): string {
   return bytesToHex(actionDigest(action));
+}
+
+export const ASSET_DIGEST_DOMAIN = "orynq:conduct:asset:v1|";
+
+/** SHA-256 of `orynq:conduct:asset:v1|` and the asset's CBOR text, as lowercase hex: a v2 guard event's asset. */
+export function assetDigestHex(asset: string): string {
+  return createHash("sha256").update(ASSET_DIGEST_DOMAIN).update(cborEncode(asset)).digest("hex");
+}
+
+export const ACTION_DIGEST_V2_DOMAIN = "orynq:conduct:guard:action:v2";
+
+const u64le = (value: bigint): Uint8Array => Uint8Array.from({ length: 8 }, (_, i) => Number((value >> BigInt(8 * i)) & 0xffn));
+
+/**
+ * The v2 action digest, over fixed-width fields as a circuit hashes a struct: the domain zero-padded to 32 bytes, the
+ * kind (0 payment, 1 egress), the asset digest (32 zero bytes for egress), the amount (u64 little-endian, 0 for egress),
+ * the counterparty's or destination's allowlist leaf and the timestamp (u64 little-endian).
+ */
+export function actionDigestV2Hex(action: GuardAction): string {
+  action = { ...action };
+  validateAction(action);
+  const domain = new Uint8Array(32);
+  domain.set(new TextEncoder().encode(ACTION_DIGEST_V2_DOMAIN));
+  const body = action.kind === "payment"
+    ? [Uint8Array.of(0), hexToBytes(assetDigestHex(action.asset)), u64le(action.amount), allowlistLeaf(action.counterparty), u64le(action.timestamp)]
+    : [Uint8Array.of(1), new Uint8Array(32), u64le(0n), allowlistLeaf(action.destination), u64le(action.timestamp)];
+  return createHash("sha256").update(concatBytes(domain, ...body)).digest("hex");
 }

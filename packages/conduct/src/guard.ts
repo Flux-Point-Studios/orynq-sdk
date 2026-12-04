@@ -4,8 +4,8 @@ import { equalBytes } from "./bytes.js";
 import { mandateCommitmentHex } from "./commitment.js";
 import { decodeMandate, encodeMandate } from "./codec.js";
 import { EGRESS_ALLOWLIST, EGRESS_DENY_ALL, type MandateV1 } from "./types.js";
-import { actionDigestHex, validateAction, type GuardAction, type PaymentAction } from "./actions.js";
-import { guardEventData, snapshotGuardEvent, type GuardEvent } from "./events.js";
+import { actionDigestHex, actionDigestV2Hex, validateAction, type GuardAction, type PaymentAction } from "./actions.js";
+import { guardEventData, guardEventTypes, snapshotGuardEvent, type GuardEvent, type GuardEventVersion } from "./events.js";
 import { formatGuardLogHead, GUARD_LOG_GENESIS, nextGuardLogHead, readGuardLogHead, sameGuardLogHead, type GuardHistory, type GuardLogHead } from "./log.js";
 import { DENIAL_RULES, type DenialReason, type GuardDecision } from "./verdict.js";
 
@@ -20,6 +20,8 @@ export interface GuardConfig {
   readonly history: "fresh" | GuardHistory;
   readonly onEvent?: GuardEventSink;
   readonly now?: () => bigint;
+  /** The encoding of the events this guard writes, 1 unless named; a restored history must be of the same one. */
+  readonly eventVersion?: GuardEventVersion;
 }
 
 export class GuardConfigError extends Error {
@@ -72,6 +74,7 @@ export class MandateGuard {
   private readonly egressDestinations: ReadonlySet<string>;
   private readonly onEvent: GuardConfig["onEvent"];
   private readonly now: () => bigint;
+  private readonly eventVersion: GuardEventVersion;
   private logHead: GuardLogHead = GUARD_LOG_GENESIS;
   // What `head` reports: the reserved logHead runs ahead of it until the sink confirms the append, so a sink cannot
   // read the head it is meant to produce.
@@ -84,7 +87,9 @@ export class MandateGuard {
   private sinkError: Error | undefined;
 
   constructor(config: GuardConfig) {
-    const { mandate, counterpartyAllowlist, egressAllowlist, onEvent, now, history } = config;
+    const { mandate, counterpartyAllowlist, egressAllowlist, onEvent, now, history, eventVersion = 1 } = config;
+    if (eventVersion !== 1 && eventVersion !== 2) throw new GuardConfigError("eventVersion must be 1 or 2");
+    this.eventVersion = eventVersion;
     this.policy = decodeMandate(encodeMandate(mandate));
     this.mandateCommitment = mandateCommitmentHex(this.policy);
     this.onEvent = onEvent;
@@ -198,14 +203,15 @@ export class MandateGuard {
       timestamp: action.timestamp,
       enforcedAt,
       mandateCommitment: this.mandateCommitment,
-      actionDigest: actionDigestHex(action),
+      actionDigest: this.eventVersion === 2 ? actionDigestV2Hex(action) : actionDigestHex(action),
       actionKind: action.kind,
       action: Object.freeze(action),
     };
+    const types = guardEventTypes(this.eventVersion);
     const event: GuardEvent = Object.freeze(decision.allowed
-      ? { type: "orynq.conduct.guard.action.v1", ...base }
+      ? { type: types.action, ...base }
       : {
-          type: "orynq.conduct.guard.denial.v1",
+          type: types.denial,
           ...base,
           reason: decision.reason,
           rule: decision.rule,
