@@ -970,5 +970,13 @@
     "zkir": true,
     "find": "s.verdict == 0 ? amount : 0",
     "replace": "0"
+  },
+  {
+    "id": "replay_complete_bound_equivalent",
+    "file": "state.compact",
+    "unit": "replay",
+    "zkir": true,
+    "find": "assert(!complete, \"checkpoint replay complete\");",
+    "replace": "assert(!complete && replayed < 18446744073709551615, \"checkpoint replay complete\");"
   }
 ]

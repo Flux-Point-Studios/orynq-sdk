@@ -189,10 +189,9 @@ export async function prepareCheck(unit: string, name: string, witnesses: object
   return preparedCheck(unit, name, module, state, address, result.proofData);
 }
 
-/** As prepareCheck, on `state`; the transcript is `unit`'s, and the ZKIR that checks it `circuits`'. */
 export async function prepareStatefulCheck(
   unit: string, name: string, witnesses: object, args: readonly unknown[],
-  state: ledger.ContractState, address: string, coinKey: string, circuits = unit,
+  state: ledger.ContractState, address: string, coinKey: string,
 ): Promise<PreparedCheck> {
   const module = await loadStripped(unit);
   const contract = new module.Contract(witnesses);
@@ -200,7 +199,7 @@ export async function prepareStatefulCheck(
   operationState.setOperation(name, new ledger.ContractOperation());
   const context = runtime.createCircuitContext(address, coinKey, runtime.StateValue.decode(operationState.data.state.encode()), undefined);
   const result = contract.circuits[name]!(context, ...args);
-  return preparedCheck(circuits, name, module, operationState, address, result.proofData, true);
+  return preparedCheck(unit, name, module, operationState, address, result.proofData, true);
 }
 
 export async function zkCheck(unit: string, name: string, witnesses: object, args: readonly unknown[]): Promise<Record<string, unknown>> {

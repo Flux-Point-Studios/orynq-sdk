@@ -7,7 +7,7 @@ import { replayCursor, replayDeployState, type ReplayCheckpoint } from "../../sr
 import { endorse, endorsersFor, PINNED_KEYS, readOf } from "./endorsing.js";
 import { ASSERT_CALL, generatedSource, loadUnit } from "./harness.js";
 import {
-  constructedReplay, deployReplay, deployState, genesisCheckpoint, REPLAY_MUTANTS, replayBuild, tracedPayments, withFieldsOf, type RecordedPayment, type ReplayDeployment,
+  constructedReplay, deployReplay, deployState, genesisCheckpoint, REPLAY_EQUIVALENT_MUTANTS, REPLAY_MUTANTS, replayBuild, tracedPayments, withFieldsOf, type RecordedPayment, type ReplayDeployment,
 } from "./replay.js";
 import { runCase, STEP_FIXTURE, stepOpeningOf, worldOf, type StepOpening } from "./steps.js";
 
@@ -26,15 +26,25 @@ async function inOneCheckpoint(unit: string, openings: readonly StepOpening[]): 
   return { deployment, last: openings.at(-1)! };
 }
 
+// Each trace is made once per run and its openings shared: a trace's event ids and times are fresh each time it is made,
+// so the unit and a mutant replay the same openings only when they share them, and only then compare their ledgers.
+const traces = new Map<string, Promise<StepOpening[]>>();
+function traceOnce(key: string, trace: () => Promise<StepOpening[]>): Promise<StepOpening[]> {
+  if (!traces.has(key)) traces.set(key, trace());
+  return traces.get(key)!;
+}
+// The openings of hand-built guard events for `payments`, as tracedPayments makes them.
+const paymentOpenings = (payments: readonly RecordedPayment[]) =>
+  traceOnce(JSON.stringify(payments, (_key, value) => (typeof value === "bigint" ? `${value}n` : value)), () => tracedPayments(world, payments));
 // The openings of a real guard's trace of the fixture case `name`.
-async function fixtureOpenings(name: string): Promise<StepOpening[]> {
+const fixtureOpenings = (name: string) => traceOnce(`fixture:${name}`, async () => {
   const c = STEP_FIXTURE.cases.find(entry => entry.name === name)!;
   return (await runCase(c, 0)).map(e => stepOpeningOf(e, worldOf(c)));
-}
+});
 
 // One genuine payment, replayed in the genesis checkpoint `pin` makes from its atoms and root.
 async function pinnedFor(unit: string, pin: (atoms: Uint8Array, root: Uint8Array) => ReplayCheckpoint): Promise<Poised> {
-  const [o] = await tracedPayments(world, [pay(0n, 2n, 1n, 0n)]);
+  const [o] = await paymentOpenings([pay(0n, 2n, 1n, 0n)]);
   return { deployment: await deployReplay(pin(o!.statement.atoms as Uint8Array, o!.statement.rollAfter as Uint8Array), unit), last: o! };
 }
 
@@ -61,25 +71,25 @@ interface Judged {
 const CASES: Readonly<Record<string, Judged>> = {
   "a trace sequence below the last one": {
     kills: ["replay_trace_unordered"], expected: /trace sequence must advance/,
-    poise: async unit => inOneCheckpoint(unit, await tracedPayments(world, [pay(0n, 2n, 1n, 0n, { traceSeq: 5 }), pay(1n, 3n, 1n, 1n, { traceSeq: 2 })])),
+    poise: async unit => inOneCheckpoint(unit, await paymentOpenings([pay(0n, 2n, 1n, 0n, { traceSeq: 5 }), pay(1n, 3n, 1n, 1n, { traceSeq: 2 })])),
   },
   "an action clock before the last one, in the same window, at the same guard clock": {
     kills: ["replay_clock_unordered"], expected: /clock moved backwards/,
-    poise: async unit => inOneCheckpoint(unit, await tracedPayments(world, [pay(0n, 3n, 1n, 0n), pay(1n, 2n, 1n, 1n, { enforcedAt: 3n })])),
+    poise: async unit => inOneCheckpoint(unit, await paymentOpenings([pay(0n, 3n, 1n, 0n), pay(1n, 2n, 1n, 1n, { enforcedAt: 3n })])),
   },
   "a guard clock before the last one, at the same action time": {
     kills: ["replay_guard_clock_unordered"], expected: /clock moved backwards/,
-    poise: async unit => inOneCheckpoint(unit, await tracedPayments(world, [pay(0n, 2n, 1n, 0n, { enforcedAt: 3n }), pay(1n, 2n, 1n, 1n)])),
+    poise: async unit => inOneCheckpoint(unit, await paymentOpenings([pay(0n, 2n, 1n, 0n, { enforcedAt: 3n }), pay(1n, 2n, 1n, 1n)])),
   },
   // RT-253: 5 at 2 s and 5 at 3 s are both in window 0, against a cap of 9.
   "window 0 revisited after window 1, with its spend restarted": {
     kills: [], expected: /clock moved backwards/,
-    poise: async unit => inOneCheckpoint(unit, await tracedPayments(world, [pay(0n, 2n, 5n, 0n), pay(1n, 5n, 1n, 0n), pay(2n, 3n, 5n, 0n)])),
+    poise: async unit => inOneCheckpoint(unit, await paymentOpenings([pay(0n, 2n, 5n, 0n), pay(1n, 5n, 1n, 0n), pay(2n, 3n, 5n, 0n)])),
   },
   "a window below the start cursor's, with no clock moving backwards": {
     kills: ["replay_window_unordered"], expected: /window moved backwards/,
     poise: async unit => {
-      const [o] = await tracedPayments(world, [pay(0n, 3n, 5n, 0n)]);
+      const [o] = await paymentOpenings([pay(0n, 3n, 5n, 0n)]);
       const deployment = await deployReplay({ atoms: o!.statement.atoms as Uint8Array, height: 1n, predecessor: "ee".repeat(32),
         start: { ...CONDUCT_GENESIS_CURSOR, windowIndex: 1n }, targets: [o!.statement.rollAfter as Uint8Array] }, unit);
       return { deployment, last: o! };
@@ -87,27 +97,27 @@ const CASES: Readonly<Record<string, Judged>> = {
   },
   "an over-cap approval stated at a zero prior spend after the predecessor's 5": {
     kills: ["replay_start_spend_dropped", "replay_window_reset_always", "replay_prior_spend_unchecked"], expected: /prior spend/,
-    poise: async unit => acrossCheckpoints(unit, await tracedPayments(world, [pay(0n, 2n, 5n, 0n), pay(1n, 3n, 5n, 0n)]), 1),
+    poise: async unit => acrossCheckpoints(unit, await paymentOpenings([pay(0n, 2n, 5n, 0n), pay(1n, 3n, 5n, 0n)]), 1),
   },
   "a restarted guard log's sequence 0 within the cap, after the predecessor's sequence 0": {
     kills: ["replay_start_sequence_dropped", "replay_sequence_unchecked"], expected: /noncontiguous guard sequence/,
-    poise: async unit => acrossCheckpoints(unit, await tracedPayments(world, [pay(0n, 2n, 4n, 0n), pay(0n, 3n, 1n, 4n)]), 1),
+    poise: async unit => acrossCheckpoints(unit, await paymentOpenings([pay(0n, 2n, 4n, 0n), pay(0n, 3n, 1n, 4n)]), 1),
   },
   "a trace sequence below the predecessor's last one": {
     kills: ["replay_start_trace_floor_dropped"], expected: /trace sequence must advance/,
-    poise: async unit => acrossCheckpoints(unit, await tracedPayments(world, [pay(0n, 2n, 1n, 0n, { traceSeq: 5 }), pay(1n, 3n, 1n, 1n, { traceSeq: 2 })]), 1),
+    poise: async unit => acrossCheckpoints(unit, await paymentOpenings([pay(0n, 2n, 1n, 0n, { traceSeq: 5 }), pay(1n, 3n, 1n, 1n, { traceSeq: 2 })]), 1),
   },
   "an over-cap approval stated at a zero prior spend in the predecessor's window 1": {
     kills: ["replay_start_window_dropped"], expected: /prior spend/,
-    poise: async unit => acrossCheckpoints(unit, await tracedPayments(world, [pay(0n, 5n, 5n, 0n), pay(1n, 6n, 5n, 0n)]), 1),
+    poise: async unit => acrossCheckpoints(unit, await paymentOpenings([pay(0n, 5n, 5n, 0n), pay(1n, 6n, 5n, 0n)]), 1),
   },
   "an action clock before the predecessor's last one, at the same guard clock": {
     kills: ["replay_start_clock_dropped"], expected: /clock moved backwards/,
-    poise: async unit => acrossCheckpoints(unit, await tracedPayments(world, [pay(0n, 3n, 1n, 0n), pay(1n, 2n, 1n, 1n, { enforcedAt: 3n })]), 1),
+    poise: async unit => acrossCheckpoints(unit, await paymentOpenings([pay(0n, 3n, 1n, 0n), pay(1n, 2n, 1n, 1n, { enforcedAt: 3n })]), 1),
   },
   "a guard clock before the predecessor's last one": {
     kills: ["replay_start_guard_clock_dropped"], expected: /clock moved backwards/,
-    poise: async unit => acrossCheckpoints(unit, await tracedPayments(world, [pay(0n, 2n, 1n, 0n, { enforcedAt: 3n }), pay(1n, 2n, 1n, 1n)]), 1),
+    poise: async unit => acrossCheckpoints(unit, await paymentOpenings([pay(0n, 2n, 1n, 0n, { enforcedAt: 3n }), pay(1n, 2n, 1n, 1n)]), 1),
   },
   "the honest continuation of a split fixture": {
     kills: ["replay_start_root_dropped", "replay_charge_dropped"], expected: "accepted",
@@ -210,6 +220,8 @@ const STATE = readFileSync(resolve(import.meta.dirname, "../../onchain/conduct-v
 // The span of state.compact a replay mutant edits; compile-conduct.mjs requires its find text to occur there exactly once.
 const editOf = (m: Mutant) => ({ from: STATE.indexOf(m.find), to: STATE.indexOf(m.find) + m.find.length });
 const STATE_MUTANTS = MUTANTS.filter(m => m.unit === "replay" && m.file === "state.compact");
+// The replay mutants that must be killed: every one but the equivalent ones.
+const KILLABLE = REPLAY_MUTANTS.filter(id => !REPLAY_EQUIVALENT_MUTANTS.includes(id));
 // The checks the compiled replay makes in `advance` and in its constructor: each generated assert, and each call of a
 // generated circuit that asserts, itself or through a callee. compactc writes a circuit `name` as the method `_name_<n>`
 // and its constructor into `initialState`; the methods of the contract class are indented by two spaces.
@@ -222,7 +234,8 @@ function compiledChecks(js: string): { readonly count: number; readonly gadgets:
   const asserting = (name: string): boolean => {
     if (!known.has(name)) {
       known.set(name, false);
-      const body = bodies.get(name) ?? "";
+      const body = bodies.get(name);
+      if (body === undefined) throw new Error(`the compiled replay calls ${name}, whose body was not found`);
       known.set(name, body.includes(ASSERT_CALL) || calls(body).some(asserting));
     }
     return known.get(name)!;
@@ -247,22 +260,15 @@ const CHECKS = [...CODE.matchAll(new RegExp(String.raw`\b(?:${["assert", ...COMP
   return { line: STATE.slice(0, m.index).split("\n").length, text: STATE.slice(m.index, to).replace(/\s+/g, " "), from: m.index, to };
 });
 
-// How a check refuses a transcript: a constraint fails, or the transcript's public inputs are not the ones the circuit computes.
-const ZKIR_REFUSAL = /Failed direct assertion|Public transcript input mismatch/;
-// The verdict of `circuits`' ZKIR on the transcript `prover` writes for a case's last step, from the state the unit's JS
-// reaches before it: "accepted" or "refused".
-async function zkVerdict(c: Judged, prover: string, circuits: string): Promise<string> {
+// The ZKIR judgment of `unit`'s last step from the state the contract's own JS reaches before it: the ledger the
+// transcript `unit` writes for that step leaves once `unit`'s constraints accept it, or their refusal. No JS of the
+// mutant's runs an earlier step, and a constraint set only ever checks its own unit's transcript.
+async function zkJudgment(c: Judged, unit: string): Promise<Outcome> {
   const { deployment, last } = await c.poise("replay");
-  return deployment.zk(last, {}, prover, circuits).then(() => "accepted", (error: Error) => {
-    if (ZKIR_REFUSAL.test(error.message)) return "refused";
+  return deployment.zk(last, {}, unit).then(ledger => ({ ledger }), (error: Error) => {
+    if (/Failed direct assertion/.test(error.message)) return { refusal: error.message };
     throw error;
   });
-}
-// A mutant is killed at ZKIR when its constraints and the unit's disagree on the transcript the unit or the mutant writes
-// for the same step from the same state, so no JS of the mutant's decides the kill.
-async function killedAtZkir(c: Judged, mutant: string, circuits = mutant): Promise<boolean> {
-  for (const prover of ["replay", mutant]) if (await zkVerdict(c, prover, "replay") !== await zkVerdict(c, prover, circuits)) return true;
-  return false;
 }
 const ZKIR_KILLS = Object.entries(CASES).flatMap(([label, c]) => c.kills.filter(id => MUTANTS.find(m => m.id === id)?.zkir).map(id => [id, label, c] as const));
 
@@ -287,7 +293,7 @@ describe("the replay refuses every step that does not continue its checkpoint an
 describe("the replay discrimination mutants are killed, with the compiled unit as the control in the same test", () => {
   it("registers a mutant that drops or weakens each check of the replay contract", () => {
     expect(CHECKS.length, "checks found in state.compact against the compiled replay's").toBe(COMPILED.count);
-    const unmutated = CHECKS.filter(c => !STATE_MUTANTS.some(m => editOf(m).from < c.to && editOf(m).to > c.from));
+    const unmutated = CHECKS.filter(c => !STATE_MUTANTS.some(m => KILLABLE.includes(m.id) && editOf(m).from < c.to && editOf(m).to > c.from));
     expect(unmutated.map(c => `state.compact:${c.line} ${c.text}`)).toEqual([]);
   });
 
@@ -298,8 +304,8 @@ describe("the replay discrimination mutants are killed, with the compiled unit a
 
   it("names a kill for exactly the replay mutants in mutants.json", () => {
     expect(MUTANTS.filter(m => m.unit === "replay").map(m => m.id).sort()).toEqual([...REPLAY_MUTANTS].sort());
-    expect([...Object.values(CASES).flatMap(c => c.kills), ...ENDORSER_KILLS, ...Object.keys(CONSTRUCTOR_KILLS)].sort()).toEqual([...REPLAY_MUTANTS].sort());
-    expect([...new Set(ZKIR_KILLS.map(([id]) => id))].sort()).toEqual(MUTANTS.filter(m => m.unit === "replay" && m.zkir).map(m => m.id).sort());
+    expect([...Object.values(CASES).flatMap(c => c.kills), ...ENDORSER_KILLS, ...Object.keys(CONSTRUCTOR_KILLS)].sort()).toEqual([...KILLABLE].sort());
+    expect([...new Set(ZKIR_KILLS.map(([id]) => id))].sort()).toEqual(MUTANTS.filter(m => m.unit === "replay" && m.zkir && KILLABLE.includes(m.id)).map(m => m.id).sort());
   });
 
   it.each(Object.entries(CASES).flatMap(([label, c]) => c.kills.map(id => [id, label, c] as const)))("%s: %s", async (id, _label, c) => {
@@ -318,14 +324,17 @@ describe("the replay discrimination mutants are killed, with the compiled unit a
     expect(await construction(`mutants/${id}`, BigInt(count)), `mutant ${id} survived`).toBe("constructed");
   });
 
-  // The ZKIR leg: the unit's constraints judge each case's own step as the case expects, and the mutant's disagree with
-  // them on one transcript of that step.
+  // The ZKIR leg: the unit's constraints judge each case's last step as the case expects, and the mutant's constraints
+  // accept the step the unit's refuse, or refuse or write another ledger for the step the unit's accept.
   it.each(ZKIR_KILLS)("%s at ZKIR: %s", async (id, _label, c) => {
-    expect(await zkVerdict(c, "replay", "replay"), "control").toBe(c.expected === "accepted" ? "accepted" : "refused");
-    expect(await killedAtZkir(c, `mutants/${id}`), `mutant ${id} survived at ZKIR`).toBe(true);
+    const control = await zkJudgment(c, "replay");
+    expect("ledger" in control, "control").toBe(c.expected === "accepted");
+    expect(killed(control, await zkJudgment(c, `mutants/${id}`)), `mutant ${id} survived at ZKIR`).toBe(true);
   });
 
-  it.each(ZKIR_KILLS)("%s at ZKIR is killed by its own constraints: the unit's in their place kill nothing on %s", async (id, _label, c) => {
-    expect(await killedAtZkir(c, `mutants/${id}`, "replay"), `the ZKIR kill of ${id} holds without its constraints`).toBe(false);
+  // The kill rules' own control: a mutant that only reshapes the transcript dies to no case, in JS or at ZKIR.
+  it.each(REPLAY_EQUIVALENT_MUTANTS.flatMap(id => Object.entries(CASES).map(([label, c]) => [id, label, c] as const)))("%s survives: %s", async (id, _label, c) => {
+    expect(killed(await judgment("replay", c), await judgment(`mutants/${id}`, c)), "JS").toBe(false);
+    expect(killed(await zkJudgment(c, "replay"), await zkJudgment(c, `mutants/${id}`)), "ZKIR").toBe(false);
   });
 });
