@@ -169,6 +169,29 @@ describe("credentialRelay", () => {
     }
   });
 
+  it("closes the upstream answer within a second of refusing it for size, however long the timeout", async () => {
+    let closed = false;
+    const relay = await relayedTo((_, res) => {
+      res.on("close", () => (closed = true));
+      res.writeHead(200, { "content-type": "application/octet-stream" });
+      const chunk = Buffer.alloc(1024 * 1024, 0x61);
+      for (let sent = 0; sent <= RELAY_MAX_BODY_BYTES; sent += chunk.length) res.write(chunk);
+    }, 2 ** 31 - 1);
+    expect(await ask(relay)).toBe(`502 test indexer answer exceeds ${RELAY_MAX_BODY_BYTES} bytes`);
+    await expect.poll(() => closed, { timeout: 1_000 }).toBe(true);
+  });
+
+  it("refuses a timeout that is not a whole number of milliseconds from 1 to 2^31 - 1", async () => {
+    const endpoints = { operator: "test", indexer: "http://127.0.0.1:1/api/v0", indexerWs: "ws://127.0.0.1:1/api/v0/ws", node: "http://127.0.0.1:1/rpc", headers: { project_id: SECRET } };
+    for (const timeoutMs of [-1, 0, Number.NaN, Number.POSITIVE_INFINITY, 1.5, 2 ** 31, 2 ** 32]) {
+      await expect(credentialRelay(endpoints, timeoutMs)).rejects.toThrow(RangeError);
+    }
+    for (const timeoutMs of [1, 2 ** 31 - 1]) {
+      const relay = await credentialRelay(endpoints, timeoutMs);
+      await relay.close();
+    }
+  });
+
   it("tunnels a WebSocket upgrade with the credential header added, bytes both ways", async () => {
     const { up, relay } = await relayed();
     const target = new URL(relay.indexerWsUrl);

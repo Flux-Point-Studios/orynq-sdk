@@ -42,9 +42,14 @@ async function bounded(stream: ReadableStream<Uint8Array> | null): Promise<Buffe
 // credential cannot ride in the URL. This loopback relay adds the source's credential headers
 // to every indexer query and WebSocket upgrade instead; its URLs carry only a random path
 // prefix, which keeps other local accounts from borrowing the credential while it runs. It
-// carries request and answer bodies of at most RELAY_MAX_BODY_BYTES, and answers 502 when an
-// indexer's whole answer takes longer than `timeoutMs`.
+// carries request and answer bodies of at most RELAY_MAX_BODY_BYTES, holding up to about twice
+// that per request at peak (the chunks and their joined copy), with no bound across concurrent
+// requests. It answers 502 when an indexer's whole answer takes longer than `timeoutMs`, a whole
+// number of milliseconds from 1 to 2^31 - 1, the longest Node's timers wait.
 export async function credentialRelay(endpoints: SourceEndpoints, timeoutMs = RELAY_TIMEOUT_MS): Promise<WalletTransport> {
+  if (!Number.isSafeInteger(timeoutMs) || timeoutMs < 1 || timeoutMs > 2 ** 31 - 1) {
+    throw new RangeError(`credentialRelay timeoutMs must be a whole number of milliseconds from 1 to ${2 ** 31 - 1}`);
+  }
   if (Object.keys(endpoints.headers).length === 0) {
     return { indexerHttpUrl: endpoints.indexer, indexerWsUrl: endpoints.indexerWs, secrets: [], close: async () => undefined };
   }
