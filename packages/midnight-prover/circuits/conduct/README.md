@@ -286,6 +286,20 @@ Before the installer pinned parameters for k = 10, 15 and 17, the tool could key
 
 The compile's peak is that of its largest process, read from the operating system's accounting of the compile's children. The keys and proofs were written outside the repository and none ships. A proof the native verifier accepts shows that the proof system accepts the circuit's statement for that witness, here a synthetic one. It shows nothing about the authenticity of the inputs, the stated prior spend, a chain position or cumulative compliance: every entry of Non-claims below stands.
 
+The nine v2 step circuits were keyed and proved the same way on another host (16 cores under other load, Node 24.15.0, the native verifier built with rustc 1.99.0), one invocation per circuit. A first invocation that proved several circuits in one process stopped with a WebAssembly `unreachable` after its third circuit, its process memory having grown with each; `st2_pa`, which it proved first, is recorded from that invocation, and the two after it were run again on their own. For each circuit the ZKIR equalled the `steps2` pin, the two compiles gave the same verifier key and the same prover key, the native verifier judged each of three proofs `verified`, and it judged each of four bit flips of the first proof, and that proof zeroed, `invalid-proof`. No witness value of 16 bytes or more appears in the proven transaction; the statement's byte fields do. The inputs are synthetic and in class: for each class a v2 event under the step mandate whose recorded decision is the class's, opened under a run state that holds a spend of 5 for the denial 4 and none otherwise. These numbers are evidence of that host on those invocations, never pins:
+
+| Circuit | k | Prover key (bytes) | Verifier key (bytes) | Proof (bytes) | Compile with key generation, two runs (s) | Its peak resident memory (MB) | Proving, median of 3 (s) | Peak resident memory of the proving process (MB) |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| `st2_pa` | 17 | 38,616,359 | 2,119 | 4,480 | 84.9, 83.9 | 1,337 | 309.6 | 1,994 |
+| `st2_pd1` | 17 | 38,578,199 | 2,119 | 4,480 | 79.8, 78.4 | 1,337 | 302.4 | 1,965 |
+| `st2_pd2` | 17 | 38,578,190 | 2,119 | 4,480 | 81.9, 80.7 | 1,337 | 301.4 | 1,996 |
+| `st2_pd3` | 17 | 38,578,193 | 2,119 | 4,480 | 78.0, 78.1 | 1,337 | 308.6 | 1,965 |
+| `st2_pd4` | 17 | 38,617,574 | 2,119 | 4,480 | 82.3, 83.3 | 1,337 | 313.6 | 1,991 |
+| `st2_ea` | 17 | 38,584,485 | 2,119 | 4,480 | 82.0, 78.5 | 1,337 | 299.6 | 1,967 |
+| `st2_ed1` | 17 | 38,545,071 | 2,119 | 4,480 | 74.5, 73.4 | 1,337 | 299.3 | 1,968 |
+| `st2_ed2` | 17 | 38,545,077 | 2,119 | 4,480 | 73.7, 79.0 | 1,337 | 297.8 | 1,987 |
+| `st2_ed6` | 17 | 38,545,038 | 2,119 | 4,480 | 75.8, 75.0 | 1,337 | 302.5 | 1,990 |
+
 No key or proof exists of `st_pa_max_d8` (k = 18) or of any other circuit at k = 18 or 19, among them `ev_pa_max`, `m_max` and the bench circuits of those sizes: the installer pins no parameters for them and the tool refuses them. They have rows, k and op counts only. The bench circuits at k = 17 have not been measured either.
 
 ## Refusals shared with the runtime
@@ -341,8 +355,8 @@ CONDUCT_PREDICATE_UNIT=mutants/cap_rule_skipped_in_amount_band pnpm exec vitest 
 - A link between an opened event and a mandate in the opening circuits. K is computed in-circuit from C and the opened atoms, and carries no authority. A step ties its event to the atoms under the K it discloses; that those are a mandate's atoms rests on a verified S-MANDATE-OPEN of the same K (A4), and that the mandate was issued by anyone is outside these circuits.
 - Any meaning for an event's id, trace timestamp or visibility. They are opened only lexically and appear in no claim.
 - A link between an opened event's `actionDigest` and its disclosed action fields in the `ev_*` circuits, which open `actionDigest` and `mandateCommitment` only as lowercase hex. The step circuits recompute the action digest from the opened action (D6).
-- Privacy. Amounts, times and identifier digests are disclosed, and guessable values can be recovered from them.
+- Privacy of the v1 openings and steps: amounts, times and identifier digests are disclosed, and guessable values can be recovered from them. A v2 step discloses none of them, and its state only under a salted commitment; the rolling roots, K2, the verdict and both sequences stay public, and how far a run's public fields narrow its private ones is not analysed here.
 - Cumulative or whole-run compliance, and the authenticity of any root, checkpoint, sequence or epoch. A step is about one event under a stated prior spend; that the steps of a run are complete, ordered beyond A2, or reach an anchored root is not shown. Both sequences a step discloses, the guard log position and the trace sequence, are stated; which is authoritative is not decided here.
 - Non-membership: an off-list verdict is refused, never accepted by a step circuit, and is not a breach. A missing proof says nothing about conduct.
 - Anything about process-trace's span tree. The option B circuits are bench measurements against the existing tree, whose root commits neither a leaf count nor an index.
-- Proof validity from simulation. No key or proof ships with these circuits, and no JS simulation or ZKIR `check` shows one would verify. Only `measure.mjs`'s native-verifier results count as proof evidence, and they exist only for the circuits a run keyed, each on a synthetic witness: the nine step circuits at k = 17 are among them, and `st_pa_max_d8` and every circuit at k = 18 or 19 are not. Such a result says the proof system accepts that statement for that witness, and removes no other entry of this list.
+- Proof validity from simulation. No key or proof ships with these circuits, and no JS simulation or ZKIR `check` shows one would verify. Only `measure.mjs`'s native-verifier results count as proof evidence, and they exist only for the circuits a run keyed, each on a synthetic witness: the nine step circuits and the nine v2 step circuits at k = 17 are among them, and `st_pa_max_d8` and every circuit at k = 18 or 19 are not. Such a result says the proof system accepts that statement for that witness, and removes no other entry of this list.
