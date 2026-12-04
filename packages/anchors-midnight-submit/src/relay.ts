@@ -42,9 +42,15 @@ async function bounded(stream: ReadableStream<Uint8Array> | null): Promise<Buffe
 // credential cannot ride in the URL. This loopback relay adds the source's credential headers
 // to every indexer query and WebSocket upgrade instead; its URLs carry only a random path
 // prefix, which keeps other local accounts from borrowing the credential while it runs. It
-// carries request and answer bodies of at most RELAY_MAX_BODY_BYTES, and answers 502 when an
-// indexer's whole answer takes longer than `timeoutMs`.
+// carries request and answer bodies of at most RELAY_MAX_BODY_BYTES. At peak a request holds
+// about four times that for its body (the chunks, their joined copy and fetch's two copies) and
+// two to two and a half times for its answer, and nothing bounds the total across concurrent
+// requests. It answers 502 when an indexer's whole answer takes longer than `timeoutMs`, a
+// whole number of milliseconds from 1 to 2^31 - 1, the longest Node's timers wait.
 export async function credentialRelay(endpoints: SourceEndpoints, timeoutMs = RELAY_TIMEOUT_MS): Promise<WalletTransport> {
+  if (!Number.isSafeInteger(timeoutMs) || timeoutMs < 1 || timeoutMs > 2 ** 31 - 1) {
+    throw new RangeError(`credentialRelay timeoutMs must be a whole number of milliseconds from 1 to ${2 ** 31 - 1}`);
+  }
   if (Object.keys(endpoints.headers).length === 0) {
     return { indexerHttpUrl: endpoints.indexer, indexerWsUrl: endpoints.indexerWs, secrets: [], close: async () => undefined };
   }
@@ -64,12 +70,13 @@ export async function credentialRelay(endpoints: SourceEndpoints, timeoutMs = RE
     req.on("end", () => {
       if (size > RELAY_MAX_BODY_BYTES) return void res.writeHead(413).end(`request body exceeds ${RELAY_MAX_BODY_BYTES} bytes`);
       // A redirect would carry the credential headers to wherever it points: none is followed.
+      // The listeners' closures hold `chunks` for the whole exchange, so they are emptied once joined.
       fetch(endpoints.indexer, {
         method: req.method ?? "POST",
         redirect: "error",
         signal: AbortSignal.timeout(timeoutMs),
         headers: { ...forwardable(req.headers), ...endpoints.headers },
-        ...(req.method === "GET" || req.method === "HEAD" ? {} : { body: Buffer.concat(chunks) }),
+        ...(req.method === "GET" || req.method === "HEAD" ? {} : { body: Buffer.concat(chunks.splice(0)) }),
       })
         .then(async (upstream) => {
           // The whole answer is read before any of it is relayed, so an upstream that fails partway
