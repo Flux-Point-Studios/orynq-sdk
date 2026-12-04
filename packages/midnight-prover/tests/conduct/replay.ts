@@ -10,7 +10,7 @@ import {
 import { replayDeployState, type ReplayBuild, type ReplayCheckpoint, type ReplayContract, type ReplayLedger } from "../../src/conduct-replay.js";
 import { addSpan, createTrace } from "@fluxpointstudios/orynq-sdk-process-trace";
 import { loadUnit, prepareStatefulCheck, type UnitModule } from "./harness.js";
-import { stepOpeningOf, stepWitnessFunctions, type StepOpening, type StepWorld } from "./steps.js";
+import { stepOpeningOf, stepWitnessFunctions, type StepOpening, type StepWorld } from "../../src/conduct/step-opening.js";
 
 /**
  * The replay mutants that change only the shape of the transcript, never a judgment or a ledger write; replay-mutants.test.ts
@@ -27,10 +27,6 @@ export const REPLAY_MUTANTS = [
   "replay_window_reset_always", "replay_window_reset_never", "replay_prior_spend_unchecked", "replay_charge_on_denial", "replay_charge_dropped",
   ...REPLAY_EQUIVALENT_MUTANTS,
 ];
-
-/** The first checkpoint of a mandate's chain, at the genesis cursor. */
-export const genesisCheckpoint = (atoms: Uint8Array, targets: readonly Uint8Array[]): ReplayCheckpoint =>
-  ({ atoms, height: 0n, predecessor: CONDUCT_CHAIN_GENESIS_ROOT, start: CONDUCT_GENESIS_CURSOR, targets });
 
 // Committed verifier keys of the on-chain proof contract, attached to the replay's operations as stand-ins: deploy
 // states compare key bytes and parse none, and the replay's own keys exist only in a keyed build.

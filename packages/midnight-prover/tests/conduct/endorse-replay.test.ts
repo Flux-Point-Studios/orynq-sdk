@@ -7,13 +7,14 @@ import {
 import * as L8 from "@midnightntwrk/ledger-v8";
 import * as L9 from "@midnightntwrk/ledger-v9";
 import { describe, expect, it } from "vitest";
-import { endorseReplayCheckpoint, replayCursor, replayDeployState, type ReplayLedger } from "../../src/conduct-replay.js";
+import { endorseReplayCheckpoint, genesisCheckpoint, replayCursor, replayDeployState, type ReplayLedger } from "../../src/conduct-replay.js";
 import { endorse, endorsersFor, type FixtureKey, keyOf, OPERATOR, operatorSignature, PINNED_KEYS, readOf, ROSTER, scheduleOf, signerOf, TRUST, type ReplayRead } from "./endorsing.js";
 import { loadUnit } from "./harness.js";
 import {
-  constructedReplay, deployReplay, deployState, genesisCheckpoint, OTHER_VERIFIER_KEY, REPLAY_FIXTURE_KEYS, replayBuild, tracedPayments, withFieldsOf, type ReplayDeployment,
+  constructedReplay, deployReplay, deployState, OTHER_VERIFIER_KEY, REPLAY_FIXTURE_KEYS, replayBuild, tracedPayments, withFieldsOf, type ReplayDeployment,
 } from "./replay.js";
-import { rederivedStep, runCase, STEP_FIXTURE, stepOpeningOf, worldOf, type StepOpening } from "./steps.js";
+import { stepOpeningOf, type StepOpening } from "../../src/conduct/step-opening.js";
+import { rederivedStep, runCase, STEP_FIXTURE, worldOf } from "./steps.js";
 
 const cumulative = STEP_FIXTURE.cases.find(c => c.name === "cumulative")!;
 // Cap 9 in windows of 4 s.

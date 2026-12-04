@@ -3,9 +3,10 @@ import * as ledger from "@midnightntwrk/ledger-v8";
 import { verifyRollingHash } from "@fluxpointstudios/orynq-sdk-process-trace";
 import { describe, expect, it } from "vitest";
 import { loadUnit, prepareStatefulCheck } from "./harness.js";
-import { replayDeployState } from "../../src/conduct-replay.js";
-import { genesisCheckpoint, replayBuild } from "./replay.js";
-import { runCase, STEP_FIXTURE, stepOpeningOf, stepWitnessFunctions, worldOf } from "./steps.js";
+import { genesisCheckpoint, replayDeployState } from "../../src/conduct-replay.js";
+import { replayBuild } from "./replay.js";
+import { stepOpeningOf, stepWitnessFunctions } from "../../src/conduct/step-opening.js";
+import { runCase, STEP_FIXTURE, worldOf } from "./steps.js";
 
 const compileUnit = "replay";
 type Opening = ReturnType<typeof stepOpeningOf>;

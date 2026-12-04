@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { classify, CLASSES, eventClass, eventOpening, eventSegments, valueSpecs } from "../../scripts/conduct/template.mjs";
+import { stepWitnessFunctions } from "../../src/conduct/step-opening.js";
 import { maxClassEvent, realEvent, type RealEvent } from "./guard-events.js";
 import { CAST_FAILED, runLedger, unitDir, zkCheck } from "./harness.js";
 
@@ -77,22 +78,6 @@ export async function honestEvents(): Promise<Map<string, RealEvent>> {
   return new Map(await Promise.all(makers.map(async ([id, make]) => [id, await make()] as const)));
 }
 
-/**
- * The witnesses of one circuit run. The contract asks for every witness of the unit at construction; a circuit that
- * calls one outside its class fails, and so does a second call of any witness, whose answer the hashed bytes would not bind.
- */
-export function witnessFunctions(witnesses: Readonly<Record<string, Uint8Array>>): object {
-  const read = new Set<string>();
-  const own = Object.fromEntries(Object.entries(witnesses).map(([name, bytes]) => [name, (context: { privateState: unknown }) => {
-    if (read.has(name)) throw new Error(`witness ${name} read twice`);
-    read.add(name);
-    return [context.privateState, Array.from(bytes, BigInt)];
-  }]));
-  return new Proxy(own, {
-    get: (target, name) => target[name as string] ?? (() => { throw new Error(`witness ${String(name)} is outside the opened class`); }),
-  });
-}
-
 /** An event or mandate opening as a prover presents it: the class circuit, the witnesses it reads and the statement it claims. */
 export type Presented = Readonly<Pick<Opening, "circuit" | "witnesses" | "statement">>;
 
@@ -104,11 +89,11 @@ export function ledgerCell(circuit: string): string {
 
 /** Opens an event or a mandate in its class through the generated JS of `unit` and returns the statement its ledger write disclosed. */
 export async function runOpening({ circuit, witnesses, statement }: Presented, unit = OPENINGS_UNIT): Promise<unknown> {
-  return (await runLedger(unit, circuit, witnessFunctions(witnesses), [statement]))[ledgerCell(circuit)];
+  return (await runLedger(unit, circuit, stepWitnessFunctions(witnesses), [statement]))[ledgerCell(circuit)];
 }
 
 /** Checks an opening at ZKIR on the assert-stripped copy of `unit` and returns the ledger its transcript wrote. */
-export const checkOpening = ({ circuit, witnesses, statement }: Presented, unit = OPENINGS_UNIT) => zkCheck(unit, circuit, witnessFunctions(witnesses), [statement]);
+export const checkOpening = ({ circuit, witnesses, statement }: Presented, unit = OPENINGS_UNIT) => zkCheck(unit, circuit, stepWitnessFunctions(witnesses), [statement]);
 
 /** "accepted", or the message `run` was refused with. */
 export const settle = (run: Promise<unknown>) => run.then(() => "accepted", (error: Error) => error.message);

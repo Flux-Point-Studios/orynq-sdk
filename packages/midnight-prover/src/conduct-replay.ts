@@ -7,12 +7,21 @@ import * as L8 from "@midnightntwrk/ledger-v8";
 import * as L9 from "@midnightntwrk/ledger-v9";
 import { taggedLedger } from "@fluxpointstudios/orynq-sdk-anchors-midnight";
 import {
-  conductCheckpointBodyDigest, conductCheckpointDigest, conductCheckpointSigners, conductCursorsEqual, conductCheckpointFollows, conductOperatorSigned,
-  conductVerifierKeysDigest, decodeMandate, encodeMandate, mandateAtomsCommitment, mandateCommitmentHex, snapshotBytes, snapshotConductCheckpoint,
-  snapshotConductCursor, snapshotConductLink, snapshotConductSigner, snapshotConductTrustSchedule, snapshotList, snapshotRecord,
+  CONDUCT_CHAIN_GENESIS_ROOT, CONDUCT_GENESIS_CURSOR, conductCheckpointBodyDigest, conductCheckpointDigest, conductCheckpointSigners, conductCursorsEqual,
+  conductCheckpointFollows, conductOperatorSigned, conductVerifierKeysDigest, decodeMandate, encodeMandate, mandateAtomsCommitment, mandateCommitmentHex,
+  snapshotBytes, snapshotConductCheckpoint, snapshotConductCursor, snapshotConductLink, snapshotConductSigner, snapshotConductTrustSchedule, snapshotList,
+  snapshotRecord,
   type ConductCheckpointLink, type ConductCheckpointSignature, type ConductCheckpointV1, type ConductReplayCursor, type ConductSigner,
   type ConductTrustSchedule, type MandateV1,
 } from "@fluxpointstudios/orynq-sdk-conduct";
+
+export {
+  checkKeyedBuild, keyedBuild, loadKeyedReplay, replayCall, replayDeploy, replayLedger, type KeyedReplay, type KeyedReplayContract,
+} from "./conduct/keyed-replay.js";
+export {
+  stepOpeningOf, stepWitnessFunctions, type MandateAtoms, type PathStep, type StepContext, type StepOpening, type StepWitness, type StepWorld,
+  type TracedAction, type WindowSplit, type WitnessRecord,
+} from "./conduct/step-opening.js";
 
 /**
  * The replay checkpoint a deployment pins: the mandate atoms commitment, its height and predecessor root in the
@@ -25,6 +34,10 @@ export interface ReplayCheckpoint {
   readonly start: ConductReplayCursor;
   readonly targets: readonly Uint8Array[];
 }
+
+/** The first checkpoint of a mandate's chain, at the genesis cursor, pinning `targets`. */
+export const genesisCheckpoint = (atoms: Uint8Array, targets: readonly Uint8Array[]): ReplayCheckpoint =>
+  ({ atoms, height: 0n, predecessor: CONDUCT_CHAIN_GENESIS_ROOT, start: CONDUCT_GENESIS_CURSOR, targets });
 
 function snapshotReplayCheckpoint(source: ReplayCheckpoint): ReplayCheckpoint {
   const fields = snapshotRecord(source, ["atoms", "height", "predecessor", "start", "targets"], "Invalid replay checkpoint");

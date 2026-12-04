@@ -5,10 +5,8 @@ import { resolve } from "node:path";
 import * as runtime from "@midnight-ntwrk/compact-runtime";
 import * as L9 from "@midnightntwrk/ledger-v9";
 import { provingProvider } from "@midnightntwrk/zkir-v2";
-import { runCase, STEP_FIXTURE, stepOpeningOf, worldOf } from "./conduct/steps.js";
-import { replayDeployState } from "../src/conduct-replay.js";
-import { keyedBuild, loadKeyedReplay, replayCall, replayDeploy } from "./conduct/replay-ledger9.js";
-import { genesisCheckpoint } from "./conduct/replay.js";
+import { genesisCheckpoint, keyedBuild, loadKeyedReplay, replayCall, replayDeploy, replayDeployState, stepOpeningOf } from "../src/conduct-replay.js";
+import { runCase, STEP_FIXTURE, worldOf } from "./conduct/steps.js";
 
 // Ledger 9 rehearsal of the conduct replay: the keyed build is deployed and each step called, with a real k=17 proof,
 // on a local ledger 9 state, and a replayed call is refused without changing the checkpoint. The ledger's WASM build
@@ -16,10 +14,9 @@ import { genesisCheckpoint } from "./conduct/replay.js";
 const [buildArgument, paramsArgument] = process.argv.slice(2);
 assert(buildArgument && paramsArgument, "supply keyed Compact output and the local proving parameter directory");
 const hash = (bytes: Uint8Array) => createHash("sha256").update(bytes).digest("hex");
-const pins = JSON.parse(await readFile(resolve(import.meta.dirname, "../circuits/conduct/pins.json"), "utf8"));
 const checksums = await readFile(resolve(import.meta.dirname, "../../../tools/compactc/compactc.sha256"), "utf8");
 const parameterHashes = new Map([...checksums.matchAll(/^([a-f0-9]{64}) {2}bls_midnight_2p(\d+)$/gm)].map(([, digest, k]) => [k, digest]));
-const replay = await loadKeyedReplay(resolve(buildArgument), resolve(import.meta.dirname, "../conduct-managed/replay"), pins);
+const replay = await loadKeyedReplay(resolve(buildArgument), resolve(import.meta.dirname, "../conduct-managed/replay"));
 const zkir = provingProvider({
   lookupKey: async name => replay.keys.get(name),
   getParams: async k => {

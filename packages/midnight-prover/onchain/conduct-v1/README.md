@@ -35,7 +35,7 @@ The ledger exposes no transaction's network. The signer checks it with the ledge
 
 The operator (the guard runner) authorizes each checkpoint with `authorizeConductCheckpoint` from the conduct package, whose claim lets it sign at most one body per mandate and height. An operator that signs two bodies at one position, by losing its claim record or by misbehaving, can freeze its own chain there; that is visible as a missing checkpoint at that height, and no second chain can verify. Apart from that, only endorsers pinning different schedules stall a chain; a rotation ends the outgoing epoch's mandates by design.
 
-The signer reads no ledger itself and makes no network call. The integration must read the deploy transaction and the current state from finalized blocks of the checkpoint's `network` at its `contractAddress`, obtain the mandate from its issuer, and compile `build` from the pinned sources: `tests/conduct/replay-ledger9.ts`'s `loadKeyedReplay` checks a keyed build's ZKIR against `circuits/conduct/pins.json`, and the endorser pins its keys' digest. The generated contract's JavaScript, which `replayDeployState` runs, is not pinned by hash; an endorser trusts the build it compiled.
+The signer reads no ledger itself and makes no network call. The integration must read the deploy transaction and the current state from finalized blocks of the checkpoint's `network` at its `contractAddress`, obtain the mandate from its issuer, and compile `build` from the pinned sources. `checkKeyedBuild` (exported from `./conduct-replay`) refuses a keyed build whose circuits are not exactly the replay circuits `circuits/conduct/pins.json` pins, or whose ZKIR for any of them differs from its pin; it does not check keys, whose digest the endorser pins. `loadKeyedReplay` runs that check, holds each circuit's binary IR to the pinned build `build:conduct` writes, and returns the contract and keys, and `keyedBuild` turns them into `build`. The generated contract's JavaScript, which `replayDeployState` runs, is not pinned by hash; an endorser trusts the build it compiled.
 
 ## Verification boundary
 
@@ -57,23 +57,25 @@ Run the existing build command with the pinned Compact and ZKIR tools. It emits 
 
 From the midnight-prover package directory, generate real keys and run the local ledger rehearsal with pinned parameters in `MIDNIGHT_PP` and the built Rust verifier in `ORYNQ_MIDNIGHT_NATIVE_VERIFIER`.
 
+The keyed build goes to `conduct-keyed/replay`, outside `conduct-managed`: compactc writes its source map relative to the directory it ran in, and the conduct suite reads every source map under `conduct-managed`.
+
 ```sh
 pnpm build:conduct
 (
   cd conduct-managed/replay/source
-  "${COMPACTC:-compactc}" replay.compact ../../replay-keyed
+  "${COMPACTC:-compactc}" replay.compact ../../../conduct-keyed/replay
 )
-pnpm exec tsx tests/conduct-replay.integration.ts conduct-managed/replay-keyed "$MIDNIGHT_PP"
+pnpm exec tsx tests/conduct-replay.integration.ts conduct-keyed/replay "$MIDNIGHT_PP"
 ```
 
 The integration requires Rust verification of each serialized proof, refusal of an altered proof, and successful ledger execution and cursor, root, and spend readback after each transaction. It also checks that reapplying the last transaction leaves the checkpoint unchanged. This uses a local Ledger 8 state and synthetic actions. A network deployment requires matching its active toolchain and proving parameters.
 
 ## Ledger 9
 
-Midnight runs ledger 9 since 2026-11-06 (mainnet) and 2026-11-09 (preprod). The same keyed build deploys and proves under it: `tests/conduct/replay-ledger9.ts` builds the ledger 9 deploy (the constructor's state with each circuit's compactc 0.31.1 verifier key, which ledger 9 accepts) and each step's ledger 9 call, partitioned with the chain's ledger 9 parameters, and proves it with zkir-v2 at k=17.
+Midnight runs ledger 9 since 2026-11-06 (mainnet) and 2026-11-09 (preprod). The same keyed build deploys and proves under it: `replayDeploy` builds the ledger 9 deploy of `replayDeployState(9, keyedBuild(replay), checkpoint)` (the constructor's state with each circuit's compactc 0.31.1 verifier key, which ledger 9 accepts), `stepOpeningOf` opens a traced guard event as a step and `replayCall` builds that step's ledger 9 call, partitioned with the chain's ledger 9 parameters. The integration proves each call with zkir-v2 at k=17.
 
 ```sh
-pnpm exec tsx tests/conduct-replay-ledger9.integration.ts conduct-managed/replay-keyed "$MIDNIGHT_PP"
+pnpm exec tsx tests/conduct-replay-ledger9.integration.ts conduct-keyed/replay "$MIDNIGHT_PP"
 ```
 
 It deploys, applies all three steps with real proofs on a local ledger 9 state, checks the cursor, root and spend after each, and refuses a replayed call without changing the checkpoint. The ledger's WASM build does not verify contract proofs, so this run does not show a proof valid: the node does, before submission, through the submitter's `validateOnNode`, which `anchors-midnight-submit/rehearsal/conduct-preprod.ts` runs on preprod with the exact bytes (accepted) and with one proof bit flipped (refused).

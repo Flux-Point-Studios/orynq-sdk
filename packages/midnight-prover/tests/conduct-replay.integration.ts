@@ -4,36 +4,24 @@ import { createHash } from "node:crypto";
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { resolve } from "node:path";
-import { pathToFileURL } from "node:url";
 import * as runtime from "@midnight-ntwrk/compact-runtime";
 import * as ledger from "@midnightntwrk/ledger-v8";
 import { provingProvider } from "@midnightntwrk/zkir-v2";
-import { runCase, STEP_FIXTURE, stepOpeningOf, stepWitnessFunctions, worldOf } from "./conduct/steps.js";
-import type { UnitModule } from "./conduct/harness.js";
-import { replayDeployState, type ReplayContract } from "../src/conduct-replay.js";
-import { genesisCheckpoint } from "./conduct/replay.js";
+import { genesisCheckpoint, keyedBuild, loadKeyedReplay, replayDeployState, stepOpeningOf, stepWitnessFunctions } from "../src/conduct-replay.js";
+import { runCase, STEP_FIXTURE, worldOf } from "./conduct/steps.js";
 
 const [buildArgument, paramsArgument] = process.argv.slice(2);
 assert(buildArgument && paramsArgument, "supply keyed Compact output and the local proving parameter directory");
 const native = process.env.ORYNQ_MIDNIGHT_NATIVE_VERIFIER;
 assert(native, "ORYNQ_MIDNIGHT_NATIVE_VERIFIER must name the local Rust verifier");
-const build = resolve(buildArgument);
-const read = (file: string) => readFile(resolve(build, file));
 const hash = (bytes: Uint8Array) => createHash("sha256").update(bytes).digest("hex");
-const module: UnitModule = await import(pathToFileURL(resolve(build, "contract/index.js")).href);
-const pins = JSON.parse(await readFile(resolve(import.meta.dirname, "../circuits/conduct/pins.json"), "utf8"));
+const replay = await loadKeyedReplay(resolve(buildArgument), resolve(import.meta.dirname, "../conduct-managed/replay"));
+const { module, keys } = replay;
 const checksums = await readFile(resolve(import.meta.dirname, "../../../tools/compactc/compactc.sha256"), "utf8");
 const parameterHashes = new Map([...checksums.matchAll(/^([a-f0-9]{64}) {2}bls_midnight_2p(\d+)$/gm)].map(([, digest, k]) => [k, digest]));
 
 const example = STEP_FIXTURE.cases.find(entry => entry.name === "cumulative")!;
 const openings = (await runCase(example, 0)).map(event => stepOpeningOf(event, worldOf(example)));
-const keys = new Map(await Promise.all(Object.keys(pins.units.replay.circuits).map(async name => {
-  assert.equal(hash(await read(`zkir/${name}.zkir`)), pins.units.replay.circuits[name].zkirSha256);
-  const irFile = `zkir/${name}.bzkir`;
-  const [proverKey, verifierKey, ir] = await Promise.all([read(`keys/${name}.prover`), read(`keys/${name}.verifier`), read(irFile)]);
-  assert.equal(hash(ir), hash(await readFile(resolve(import.meta.dirname, "../conduct-managed/replay", irFile))), "binary IR differs from the pinned build");
-  return [name, { proverKey, verifierKey, ir }] as const;
-})));
 const provider = provingProvider({
   lookupKey: async name => keys.get(name),
   getParams: async k => {
@@ -45,8 +33,7 @@ const provider = provingProvider({
 
 const coin = ledger.sampleCoinPublicKey();
 const [first] = openings;
-const replayBuild = { contract: module as unknown as ReplayContract, verifierKeys: Object.fromEntries([...keys].map(([name, key]) => [name, key.verifierKey])) };
-const template = replayDeployState(8, replayBuild, genesisCheckpoint(first.statement.atoms as Uint8Array, openings.map(opening => opening.statement.rollAfter as Uint8Array)));
+const template = replayDeployState(8, keyedBuild(replay), genesisCheckpoint(first.statement.atoms as Uint8Array, openings.map(opening => opening.statement.rollAfter as Uint8Array)));
 const deploy = new ledger.ContractDeploy(template);
 const now = new Date();
 const seconds = BigInt(Math.floor(now.getTime() / 1000));
@@ -114,7 +101,7 @@ for (const [index, opening] of openings.entries()) {
   assert(before);
   const contract = new module.Contract(stepWitnessFunctions(opening.witnesses));
   const context = runtime.createCircuitContext(deploy.address, coin, runtime.StateValue.decode(before.data.state.encode()), undefined);
-  const data = contract.circuits[opening.circuit](context, opening.statement).proofData;
+  const data = contract.circuits[opening.circuit]!(context, opening.statement).proofData;
   const call = new ledger.PrePartitionContractCall(deploy.address, opening.circuit, before.operation(opening.circuit)!,
     new ledger.PreTranscript(new ledger.QueryContext(before.data, deploy.address), data.publicTranscript as never),
     data.privateTranscriptOutputs as never, data.input as never, data.output as never,

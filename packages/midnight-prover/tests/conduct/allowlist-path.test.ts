@@ -2,9 +2,8 @@ import { allowlistLeaf, buildAllowlistRoot, compareBytes } from "@fluxpointstudi
 import { describe, expect, it } from "vitest";
 import { allowlistPath } from "../../scripts/conduct/template.mjs";
 import { loadUnit, unitSource } from "./harness.js";
-import {
-  prepareStep, STEP_FIELDS, STEP_FIXTURE, stepOpeningOf, stepOutcome, STEPS_UNIT, stepWorld, traceWorld, withStepWitness, type PathStep, type StepWorld, type WitnessRecord,
-} from "./steps.js";
+import { stepOpeningOf, type PathStep, type StepWorld, type WitnessRecord } from "../../src/conduct/step-opening.js";
+import { prepareStep, STEP_FIELDS, STEP_FIXTURE, stepOutcome, STEPS_UNIT, stepWorld, traceWorld, withStepWitness } from "./steps.js";
 
 const { pureCircuits } = await loadUnit(STEPS_UNIT);
 

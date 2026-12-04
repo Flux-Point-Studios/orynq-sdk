@@ -4,7 +4,8 @@ import { CLASSES } from "../../scripts/conduct/template.mjs";
 import { loadUnit, runLedger } from "./harness.js";
 import { HONEST_MANDATES, mandateOpeningOf } from "./mandates.js";
 import { honestEvents, openingOf, OPENINGS_UNIT, privateInputs } from "./openings.js";
-import { maxStep, runCase, STEP_CLASSES, STEP_FIXTURE, stepMutations, stepOpeningOf, STEPS_UNIT, stepWitnessFunctions, worldOf, type StepWitness, type WitnessRecord } from "./steps.js";
+import { stepOpeningOf, stepWitnessFunctions, type StepWitness, type WitnessRecord } from "../../src/conduct/step-opening.js";
+import { maxStep, runCase, STEP_CLASSES, STEP_FIXTURE, stepMutations, STEPS_UNIT, worldOf } from "./steps.js";
 
 interface Covered { readonly unit: string; readonly circuit: string; readonly witnesses: Readonly<Record<string, StepWitness>>; readonly statement: unknown; readonly table: readonly string[] }
 

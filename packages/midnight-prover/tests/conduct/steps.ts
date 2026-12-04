@@ -5,11 +5,15 @@ import {
   type GuardAction, type GuardDecision, type GuardEvent, type MandateV1, type PaymentAction,
 } from "@fluxpointstudios/orynq-sdk-conduct";
 import { addSpan, createTrace, type TraceEvent } from "@fluxpointstudios/orynq-sdk-process-trace";
-import { allowlistPath, classify, CLASSES, eventSegments, stepActionDigest, stepClass, stepOpening } from "../../scripts/conduct/template.mjs";
+import { CLASSES, stepActionDigest, stepOpening } from "../../scripts/conduct/template.mjs";
+import {
+  stepWitnessFunctions, type MandateAtoms, type PathStep, type StepContext, type StepOpening, type StepWitness, type StepWorld, type WindowSplit,
+  type WitnessRecord,
+} from "../../src/conduct/step-opening.js";
 import { MAX_U64 } from "./cases.js";
 import { PROFILES } from "./guard-events.js";
 import { loadUnit, prepareCheck, runLedger, type PreparedCheck } from "./harness.js";
-import { settle, sha256 } from "./openings.js";
+import { settle } from "./openings.js";
 
 export const STEPS_UNIT = "steps";
 // Every step test reads the compiled unit, so a missing build fails each of them with the harness's own message.
@@ -25,41 +29,8 @@ export const STEPS_MUTANTS = [
   "step_asset_unchecked", "step_member_unchecked", "window_remainder_unchecked", "allowlist_inactive_level_free", "allowlist_direction_ignored",
 ];
 
-export interface PathStep { readonly active: boolean; readonly sibRight: boolean; readonly sib: Uint8Array }
-export interface MandateAtoms {
-  readonly notBefore: bigint; readonly notAfter: bigint; readonly assetDigest: Uint8Array; readonly capAmount: bigint; readonly windowSeconds: bigint;
-  readonly egressMode: bigint; readonly counterpartyRoot: Uint8Array; readonly egressRoot: Uint8Array;
-}
-export interface WindowSplit { readonly q: bigint; readonly r: bigint; readonly rClock: bigint }
-/** What a step proof takes beside the event bytes: the mandate atoms K commits, the membership path and the stated prior spend. */
-export interface StepContext {
-  readonly atoms: MandateAtoms;
-  readonly path?: readonly PathStep[];
-  readonly priorSpent: bigint;
-  readonly commitment?: Uint8Array;
-  readonly window?: WindowSplit;
-}
-export type StepWitness = Uint8Array | MandateAtoms | WindowSplit | readonly PathStep[];
-export interface StepOpening {
-  readonly circuit: string;
-  readonly kind: string;
-  readonly segments: Readonly<Record<string, Uint8Array>>;
-  readonly prevRollHex: string;
-  readonly context: StepContext;
-  readonly witnesses: Readonly<Record<string, StepWitness>>;
-  readonly statement: Readonly<Record<string, Uint8Array | bigint>>;
-}
-
 interface StepClass { readonly kind: string; readonly lengths: Record<string, number>; readonly cbor: Record<string, number>; readonly depth?: number }
 export const STEP_CLASSES: Readonly<Record<string, StepClass>> = CLASSES.steps;
-
-/** The mandate the step classes weld to in the tests: the m_step opening class, with the lists its roots commit. */
-export interface StepWorld {
-  readonly mandate: MandateV1;
-  readonly counterparties: readonly string[];
-  /** Absent under deny-all. */
-  readonly egress?: readonly string[];
-}
 
 export interface WorldSpec {
   readonly asset: string; readonly capAmount: string; readonly windowSeconds: string; readonly notBefore: string; readonly notAfter: string;
@@ -76,14 +47,6 @@ export function stepWorld(spec: WorldSpec): StepWorld {
     disclosurePolicy: { committeeId: "c", threshold: 1n, committeeSize: 1n },
   };
   return { mandate, counterparties: spec.counterparties, ...(spec.egress === null ? {} : { egress: spec.egress }) };
-}
-
-/** The atoms of a mandate that K commits and a step reads. */
-export function atomsOf(m: MandateV1): MandateAtoms {
-  return {
-    notBefore: m.validityWindow.notBefore, notAfter: m.validityWindow.notAfter, assetDigest: sha256(m.spendCap.asset), capAmount: m.spendCap.amount,
-    windowSeconds: m.spendCap.windowSeconds, egressMode: m.egressPolicy.mode, counterpartyRoot: m.counterpartyAllowlistRoot, egressRoot: m.egressPolicy.allowlistRoot,
-  };
 }
 
 interface FixtureStep {
@@ -197,29 +160,6 @@ export async function maxStep(offset = 0n): Promise<{ step: TracedStep; world: S
   return { step: { action, decision: runtime, verdict: 0, guardEvent, event, rollBefore, rollAfter: run.rollingHash, priorSpent: 0n, runtimePrior: 0n }, world, runtime };
 }
 
-/** The member whose path a step class walks, and the list its root commits; undefined where the class reads no path. */
-function membership(circuit: string, action: GuardAction, world: StepWorld): { members: readonly string[]; member: string; depth: number } | undefined {
-  const { depth } = STEP_CLASSES[circuit]!;
-  if (depth === undefined) return undefined;
-  return action.kind === "payment" ? { members: world.counterparties, member: action.counterparty, depth } : { members: world.egress ?? [], member: action.destination, depth };
-}
-
-/**
- * The step opening of a traced guard event: its class by `classify` and `stepClass`, the atoms of the world's mandate,
- * the member's path in the world's list and the given prior spend. A denial 5 or 7 has no class and is refused.
- */
-export function stepOpeningOf(step: Pick<TracedStep, "action" | "event" | "rollBefore" | "priorSpent">, world: StepWorld): StepOpening {
-  const classified = classify(step.event);
-  const circuit: string = stepClass(classified);
-  const segments: Record<string, Uint8Array> = eventSegments(classified);
-  const walk = membership(circuit, step.action, world);
-  const context: StepContext = {
-    atoms: atomsOf(world.mandate), priorSpent: step.priorSpent,
-    ...(walk === undefined ? {} : { path: allowlistPath(walk.members, walk.member, walk.depth).path as PathStep[] }),
-  };
-  return { circuit, kind: classified.kind, segments, prevRollHex: step.rollBefore, context, ...stepOpening(circuit, segments, step.rollBefore, context) };
-}
-
 /**
  * The opening with segments or context replaced and everything else re-derived from them as the circuit derives it, so
  * the action digest (unless it is itself replaced), the event hash, the rolling step, K, the window split and the
@@ -238,29 +178,6 @@ export function rederivedStep(
 
 export const withStepWitness = (o: StepOpening, name: string, value: StepWitness): StepOpening => ({ ...o, witnesses: { ...o.witnesses, [`${o.circuit}_${name}`]: value } });
 export const withClaim = (o: StepOpening, claim: Readonly<Record<string, Uint8Array | bigint>>): StepOpening => ({ ...o, statement: { ...o.statement, ...claim } });
-
-/** The witness names a contract asked for and those a run read, recorded by {@link stepWitnessFunctions}. */
-export interface WitnessRecord { readonly requested: Set<string>; readonly read: string[] }
-
-/**
- * The witnesses of one circuit run: a byte segment is a vector of bytes, and any other witness the struct or vector the
- * circuit declares. A witness outside the class, or a second read of one, fails the run.
- */
-export function stepWitnessFunctions(witnesses: Readonly<Record<string, StepWitness>>, record?: WitnessRecord): object {
-  const read = new Set<string>();
-  const own = Object.fromEntries(Object.entries(witnesses).map(([name, value]) => [name, (context: { privateState: unknown }) => {
-    if (read.has(name)) throw new Error(`witness ${name} read twice`);
-    read.add(name);
-    record?.read.push(name);
-    return [context.privateState, value instanceof Uint8Array ? Array.from(value, BigInt) : value];
-  }]));
-  return new Proxy(own, {
-    get: (target, name) => {
-      if (typeof name === "string") record?.requested.add(name);
-      return target[name as string] ?? (() => { throw new Error(`witness ${String(name)} is outside the opened class`); });
-    },
-  });
-}
 
 type Presented = Pick<StepOpening, "circuit" | "witnesses" | "statement">;
 

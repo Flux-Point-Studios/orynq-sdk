@@ -4,9 +4,8 @@ import { allowlistLeaf, buildAllowlistRoot, compareBytes } from "@fluxpointstudi
 import { describe, expect, it } from "vitest";
 import { allowlistPath } from "../../scripts/conduct/template.mjs";
 import { loadUnit, unitDir } from "./harness.js";
-import {
-  checkOutcome, rederivedStep, runCase, STEP_FIXTURE, stepMutations, stepOpeningOf, stepOutcome, STEPS_MUTANTS, STEPS_UNIT, withClaim, worldOf, type PathStep, type StepOpening,
-} from "./steps.js";
+import { stepOpeningOf, type PathStep, type StepOpening } from "../../src/conduct/step-opening.js";
+import { checkOutcome, rederivedStep, runCase, STEP_FIXTURE, stepMutations, stepOutcome, STEPS_MUTANTS, STEPS_UNIT, withClaim, worldOf } from "./steps.js";
 import { auditStepsStructure } from "./structure.js";
 
 const text = (s: string) => new TextEncoder().encode(s);
