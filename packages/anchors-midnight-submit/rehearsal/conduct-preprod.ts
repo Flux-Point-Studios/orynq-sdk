@@ -50,7 +50,6 @@ const PATHS = {
   zk: join(home, ".cache/orynq-midnight/zk"),
   state: join(home, ".local/state/orynq-midnight/poac-preprod"),
   keyed: join(prover, "conduct-keyed/replay"),
-  pinned: join(prover, "conduct-managed/replay"),
 };
 
 const hex = (bytes: Uint8Array) => Buffer.from(bytes).toString("hex");
@@ -209,7 +208,7 @@ async function runLocked(intent: Intent, intentSha256: string, cap: bigint, out:
   const endpoints = networkEndpoints(NETWORK, { oneamSessionFile: PATHS.session });
   const source = midnightSource(endpoints);
   log("chain", { ...(await assertPreprod(source)), runtime: await assertKnownRuntime(source, NETWORK, [LEDGER9_RUNTIME]), intentSha256 });
-  const replay: KeyedReplay = await loadKeyedReplay(PATHS.keyed, PATHS.pinned);
+  const replay: KeyedReplay = await loadKeyedReplay(PATHS.keyed);
   const verifierKeys = Object.fromEntries([...replay.keys].map(([name, key]) => [name, sha256(key.verifierKey)]));
   log("replay-build", { verifierKeys });
   if (JSON.stringify(Object.entries(verifierKeys).sort()) !== JSON.stringify(Object.entries(intent.verifierKeys).sort())) throw new Error("the keyed replay build's verifier keys are not the approved ones");

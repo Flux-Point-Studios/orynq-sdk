@@ -26,6 +26,8 @@ const UNIT_SOURCES = {
   steps: ["steps.generated.compact", "gadgets.compact", "verdict_core.compact"],
   replay: ["replay.compact", "gadgets.compact", "verdict_core.compact", "state.compact"],
 };
+// The replay's generated files a keyed build of it must reproduce byte for byte.
+const REPLAY_FILES = ["compiler/contract-info.json", "contract/index.js"];
 // The generated entry of each unit that has one.
 const GENERATED = { openings: emitOpenings, steps: emitSteps };
 // A unit source's text. The replay entry is generated at build time and not committed, and the replay's state is the
@@ -225,7 +227,11 @@ const build = {
     const out = join(managed, "replay");
     await rm(out, { recursive: true, force: true });
     await compileEdited("replay", undefined, text => text, join(out, "source"), out);
-    return { generatedSha256: sha256(emitReplayV1()), circuits: await mockCompile(out) };
+    // A keyed build runs its generated contract JS and proves with its binary IR, so both are pinned beside the ZKIR.
+    const circuitPins = await mockCompile(out);
+    for (const [name, pin] of Object.entries(circuitPins)) pin.bzkirSha256 = sha256(await readFile(join(out, "zkir", `${name}.bzkir`)));
+    const files = Object.fromEntries(await settled(REPLAY_FILES.map(async file => [file, sha256(await readFile(join(out, file)))])));
+    return { generatedSha256: sha256(emitReplayV1()), files, circuits: circuitPins };
   },
   async mutants() {
     await rm(join(managed, "mutants"), { recursive: true, force: true });

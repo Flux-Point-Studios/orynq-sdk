@@ -11,6 +11,9 @@ import { runCase, STEP_FIXTURE, worldOf } from "./steps.js";
 
 const pkg = resolve(import.meta.dirname, "../..");
 const pinnedBuild = join(pkg, "conduct-managed/replay");
+const GENERATED_FILES = ["compiler/contract-info.json", "contract/index.js"];
+// The replay with its constructor edited to leave the start cursor's spend at zero: its circuits, and so its ZKIR, are the pinned ones.
+const constructorMutant = join(pkg, "conduct-managed/mutants/replay_start_spend_dropped");
 const CIRCUITS = Object.keys(JSON.parse(readFileSync(join(pkg, "circuits/conduct/pins.json"), "utf8")).units.replay.circuits as object).sort();
 const scratch = mkdtempSync(join(tmpdir(), "conduct-keyed-test-"));
 // The generated contract imports compact-runtime, which a copy outside the package resolves through this link.
@@ -27,7 +30,7 @@ const VERIFIER_KEYS: Readonly<Record<string, Uint8Array>> = {
 /** The pinned build's contract and IR with stand-in keys: a keyed build as compactc lays one out. */
 function keyedCopy(): string {
   const dir = mkdtempSync(join(scratch, "keyed-"));
-  for (const part of ["contract", "zkir"]) cpSync(join(pinnedBuild, part), join(dir, part), { recursive: true });
+  for (const part of ["compiler", "contract", "zkir"]) cpSync(join(pinnedBuild, part), join(dir, part), { recursive: true });
   mkdirSync(join(dir, "keys"));
   for (const name of CIRCUITS) {
     writeFileSync(join(dir, `keys/${name}.prover`), proverKey(name));
@@ -78,10 +81,36 @@ describe("checkKeyedBuild", () => {
   });
 });
 
+describe("the keyed build's generated contract code", () => {
+  it("is the mutant's own, with ZKIR identical to the pinned build's", () => {
+    for (const name of CIRCUITS) expect(readFileSync(join(constructorMutant, `zkir/${name}.zkir`)).equals(readFileSync(join(pinnedBuild, `zkir/${name}.zkir`))), name).toBe(true);
+    expect(readFileSync(join(constructorMutant, "contract/index.js")).equals(readFileSync(join(pinnedBuild, "contract/index.js")))).toBe(false);
+  });
+
+  it("must match its pins: a build whose contract is the constructor mutant's is refused, though its ZKIR matches", async () => {
+    const dir = keyedCopy();
+    cpSync(join(constructorMutant, "contract"), join(dir, "contract"), { recursive: true });
+    expect(await refusal(checkKeyedBuild(dir))).toBe("contract/index.js differs from its pin");
+    expect(await refusal(loadKeyedReplay(dir))).toBe("contract/index.js differs from its pin");
+  });
+
+  it("refuses each generated file changed by one byte, or missing", async () => {
+    for (const file of GENERATED_FILES) {
+      const changed = keyedCopy();
+      appendFileSync(join(changed, file), " ");
+      expect(await refusal(checkKeyedBuild(changed)), file).toBe(`${file} differs from its pin`);
+      expect(await refusal(loadKeyedReplay(changed)), file).toBe(`${file} differs from its pin`);
+      const missing = keyedCopy();
+      unlinkSync(join(missing, file));
+      expect(await refusal(checkKeyedBuild(missing)), file).toBe(`the keyed build holds no ${file}`);
+    }
+  });
+});
+
 describe("loadKeyedReplay", () => {
   it("returns each pinned circuit's keys and binary IR, and keyedBuild deploys its verifier keys", async () => {
     const dir = keyedCopy();
-    const replay = await loadKeyedReplay(dir, pinnedBuild);
+    const replay = await loadKeyedReplay(dir);
     expect([...replay.keys.keys()].sort()).toEqual(CIRCUITS);
     for (const [name, key] of replay.keys) {
       expect(new Uint8Array(key.proverKey), name).toEqual(proverKey(name));
@@ -91,15 +120,19 @@ describe("loadKeyedReplay", () => {
     expect(Object.fromEntries(Object.entries(keyedBuild(replay).verifierKeys).map(([name, key]) => [name, new Uint8Array(key)]))).toEqual(VERIFIER_KEYS);
   });
 
-  it("refuses a build checkKeyedBuild refuses, or whose binary IR is not the pinned build's", async () => {
+  it("refuses a build checkKeyedBuild refuses, or whose binary IR differs from its pin", async () => {
     const tampered = keyedCopy();
     appendFileSync(join(tampered, "zkir/st_pd4.zkir"), " ");
-    expect(await refusal(loadKeyedReplay(tampered, pinnedBuild))).toBe("st_pd4: ZKIR differs from its pin");
+    expect(await refusal(loadKeyedReplay(tampered))).toBe("st_pd4: ZKIR differs from its pin");
     for (const name of CIRCUITS) {
       const dir = keyedCopy();
       appendFileSync(join(dir, `zkir/${name}.bzkir`), Uint8Array.of(0));
-      expect(await refusal(loadKeyedReplay(dir, pinnedBuild)), name).toBe(`${name}: binary IR differs from the pinned build`);
+      expect(await refusal(checkKeyedBuild(dir)), name).toBe(`${name}: binary IR differs from its pin`);
+      expect(await refusal(loadKeyedReplay(dir)), name).toBe(`${name}: binary IR differs from its pin`);
     }
+    const extra = keyedCopy();
+    copyFileSync(join(extra, "zkir/st_pa.zkir"), join(extra, "zkir/st_pa_extra.zkir"));
+    expect(await refusal(loadKeyedReplay(extra))).toBe("the keyed build holds circuits the pins do not: st_pa_extra");
   });
 });
 
@@ -112,7 +145,7 @@ describe("replayDeploy and replayCall", () => {
   beforeAll(async () => {
     openings = (await runCase(cumulative, 0)).map(step => stepOpeningOf(step, worldOf(cumulative)));
     checkpoint = genesisCheckpoint(openings[0]!.statement.atoms as Uint8Array, openings.map(o => o.statement.rollAfter as Uint8Array));
-    replay = await loadKeyedReplay(keyedCopy(), pinnedBuild);
+    replay = await loadKeyedReplay(keyedCopy());
   });
 
   it("deploys exactly the state given, and calls a step against it", () => {

@@ -522,6 +522,10 @@
     },
     "replay": {
       "generatedSha256": "d769037c2877c521d846ee2baba51ac4f5e3c8e72b330028c481f83198b12f2b",
+      "files": {
+        "compiler/contract-info.json": "8f7d81326323492efd0e4327739d8fcd4379c774f89d2b40fb43ebe0547bb6ae",
+        "contract/index.js": "080fd7627774fd8ea26339cd1bde23cf3e539bb796c35540bb221b22a396c849"
+      },
       "circuits": {
         "st_ea": {
           "zkirSha256": "b5b21bec9b72b5d84ebf1c01f2e205c4a6a9def938b06f62a1a0f57767a67956",
@@ -546,7 +550,8 @@
             "public_input": 35,
             "reconstitute_field": 6,
             "test_eq": 200
-          }
+          },
+          "bzkirSha256": "2d719fe8e30c8fa17066ae99a227966c2d0b38c6aa7d82d24083eaa15fa0c068"
         },
         "st_pa": {
           "zkirSha256": "30731fda1d63edac1eb584e8351fb8769b7ae9d68150b44cf65fdc28c3ec8579",
@@ -571,7 +576,8 @@
             "public_input": 35,
             "reconstitute_field": 6,
             "test_eq": 224
-          }
+          },
+          "bzkirSha256": "a9cea78ae207b45c686f792e42cfa5fecf3380ba3b5addcdc0de47f53bc3aa0f"
         },
         "st_pd4": {
           "zkirSha256": "b49fc383309283647b108522bde7a4ea07093f5cce5755015e5731ae09330f08",
@@ -596,7 +602,8 @@
             "public_input": 35,
             "reconstitute_field": 6,
             "test_eq": 224
-          }
+          },
+          "bzkirSha256": "345476bc158db73c7a06dbfe9aaee0da643b19725b1fbe7d0bb266cd939a1712"
         }
       }
     }

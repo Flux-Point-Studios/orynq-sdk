@@ -16,7 +16,7 @@ assert(buildArgument && paramsArgument, "supply keyed Compact output and the loc
 const hash = (bytes: Uint8Array) => createHash("sha256").update(bytes).digest("hex");
 const checksums = await readFile(resolve(import.meta.dirname, "../../../tools/compactc/compactc.sha256"), "utf8");
 const parameterHashes = new Map([...checksums.matchAll(/^([a-f0-9]{64}) {2}bls_midnight_2p(\d+)$/gm)].map(([, digest, k]) => [k, digest]));
-const replay = await loadKeyedReplay(resolve(buildArgument), resolve(import.meta.dirname, "../conduct-managed/replay"));
+const replay = await loadKeyedReplay(resolve(buildArgument));
 const zkir = provingProvider({
   lookupKey: async name => replay.keys.get(name),
   getParams: async k => {
