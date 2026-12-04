@@ -1,5 +1,6 @@
 import { afterAll, describe, expect, it } from "vitest";
-import { createServer, type IncomingHttpHeaders, type RequestListener } from "node:http";
+import { randomBytes } from "node:crypto";
+import { createServer, request, type IncomingHttpHeaders, type RequestListener } from "node:http";
 import { connect, type AddressInfo } from "node:net";
 import { credentialRelay, RELAY_MAX_BODY_BYTES, RELAY_TIMEOUT_MS } from "../src/relay.js";
 
@@ -143,6 +144,23 @@ describe("credentialRelay", () => {
     expect(await ask(relay)).toBe("200 {}");
   });
 
+  it("forwards a request body sent in uneven writes byte for byte, in order", async () => {
+    const parts = [randomBytes(3 * 1024 * 1024), Buffer.from("seam!"), randomBytes(2 * 1024 * 1024)];
+    const received: Buffer[] = [];
+    const relay = await relayedTo((req, res) => {
+      req.on("data", (c: Buffer) => received.push(c));
+      req.on("end", () => res.writeHead(200).end("{}"));
+    });
+    const status = await new Promise<number | undefined>((resolve, reject) => {
+      const req = request(relay.indexerHttpUrl, { method: "POST" }, (res) => res.resume().on("end", () => resolve(res.statusCode)));
+      req.on("error", reject);
+      for (const part of parts) req.write(part);
+      req.end();
+    });
+    expect(status).toBe(200);
+    expect(Buffer.concat(received).equals(Buffer.concat(parts))).toBe(true);
+  });
+
   it("relays an answer of exactly 64 MiB and refuses one byte more with a 502, relaying none of it", async () => {
     let size = RELAY_MAX_BODY_BYTES;
     const relay = await relayedTo((_, res) => {
@@ -166,6 +184,30 @@ describe("credentialRelay", () => {
       const started = Date.now();
       expect(await ask(relay)).toBe("502 test indexer unreachable: TimeoutError");
       expect(Date.now() - started).toBeLessThan(5_000);
+    }
+  });
+
+  it("closes the upstream answer within a second of refusing it for size, however long the timeout", async () => {
+    let closed = false;
+    const relay = await relayedTo((_, res) => {
+      res.on("close", () => (closed = true));
+      res.writeHead(200, { "content-type": "application/octet-stream" });
+      const chunk = Buffer.alloc(1024 * 1024, 0x61);
+      for (let sent = 0; sent <= RELAY_MAX_BODY_BYTES; sent += chunk.length) res.write(chunk);
+    }, 2 ** 31 - 1);
+    expect(await ask(relay)).toBe(`502 test indexer answer exceeds ${RELAY_MAX_BODY_BYTES} bytes`);
+    await expect.poll(() => closed, { timeout: 1_000 }).toBe(true);
+  });
+
+  it("refuses a timeout that is not a whole number of milliseconds from 1 to 2^31 - 1", async () => {
+    const endpoints = { operator: "test", indexer: "http://127.0.0.1:1/api/v0", indexerWs: "ws://127.0.0.1:1/api/v0/ws", node: "http://127.0.0.1:1/rpc", headers: { project_id: SECRET } };
+    for (const timeoutMs of [-1, 0, Number.NaN, Number.POSITIVE_INFINITY, 1.5, 2 ** 31, 2 ** 32]) {
+      await expect(credentialRelay(endpoints, timeoutMs)).rejects.toThrow(RangeError);
+      await expect(credentialRelay({ ...endpoints, headers: {} }, timeoutMs)).rejects.toThrow(RangeError);
+    }
+    for (const timeoutMs of [1, 2 ** 31 - 1]) {
+      const relay = await credentialRelay(endpoints, timeoutMs);
+      await relay.close();
     }
   });
 
