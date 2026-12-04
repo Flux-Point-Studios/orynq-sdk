@@ -1,9 +1,15 @@
-import { actionDigestHex, validateAction, type GuardAction } from "./actions.js";
+import { actionDigestHex, actionDigestV2Hex, assetDigestHex, validateAction, type GuardAction } from "./actions.js";
+import { allowlistLeaf } from "./allowlist.js";
+import { bytesToHex } from "./bytes.js";
 import { snapshotRecord } from "./snapshot.js";
 import { DENIAL_RULES, type DenialReason } from "./verdict.js";
 import { addEvent, type CustomEvent, type TraceEvent, type TraceRun, type Visibility } from "@fluxpointstudios/orynq-sdk-process-trace";
 
 export const GUARD_EVENT_CUSTOM_KIND = "orynq.conduct.guard.v1";
+export const GUARD_EVENT_V2_CUSTOM_KIND = "orynq.conduct.guard.v2";
+
+/** The guard event encoding: 1 writes raw identifiers and shortest decimals, 2 fixed-width decimals and identifier digests. */
+export type GuardEventVersion = 1 | 2;
 
 interface GuardEventBase {
   readonly seq: bigint;
@@ -15,12 +21,12 @@ interface GuardEventBase {
 }
 
 export interface GuardActionEvent extends GuardEventBase {
-  readonly type: "orynq.conduct.guard.action.v1";
+  readonly type: "orynq.conduct.guard.action.v1" | "orynq.conduct.guard.action.v2";
   readonly action: GuardAction;
 }
 
 export interface GuardDenialEvent extends GuardEventBase {
-  readonly type: "orynq.conduct.guard.denial.v1";
+  readonly type: "orynq.conduct.guard.denial.v1" | "orynq.conduct.guard.denial.v2";
   readonly action: GuardAction;
   readonly reason: DenialReason;
   readonly rule: string;
@@ -31,30 +37,58 @@ export type GuardEvent = GuardActionEvent | GuardDenialEvent;
 const GUARD_EVENT_KEYS = ["type", "seq", "timestamp", "enforcedAt", "mandateCommitment", "actionDigest", "actionKind", "action"];
 const DENIAL_KEYS = ["reason", "rule"];
 
+const EVENT_TYPES: Readonly<Record<string, { readonly version: GuardEventVersion; readonly denial: boolean }>> = {
+  "orynq.conduct.guard.action.v1": { version: 1, denial: false },
+  "orynq.conduct.guard.denial.v1": { version: 1, denial: true },
+  "orynq.conduct.guard.action.v2": { version: 2, denial: false },
+  "orynq.conduct.guard.denial.v2": { version: 2, denial: true },
+};
+
+/** The guard event types of an encoding. */
+export const guardEventTypes = (version: GuardEventVersion) =>
+  ({ action: `orynq.conduct.guard.action.v${version}`, denial: `orynq.conduct.guard.denial.v${version}` }) as const;
+
+const actionDigestOf = (version: GuardEventVersion, action: GuardAction): string => (version === 2 ? actionDigestV2Hex(action) : actionDigestHex(action));
+
 export function snapshotGuardEvent(source: GuardEvent): GuardEvent {
   const fields = snapshotRecord(source, [], "unknown guard event field", [...GUARD_EVENT_KEYS, ...DENIAL_KEYS]);
   const event = { ...fields, action: { ...(fields.action as GuardAction) } } as GuardEvent;
   validateAction(event.action);
+  const kind = typeof event.type === "string" && Object.hasOwn(EVENT_TYPES, event.type) ? EVENT_TYPES[event.type] : undefined;
+  if (kind === undefined) throw new Error("invalid guard event type");
   if ([event.seq, event.timestamp, event.enforcedAt].some(value => typeof value !== "bigint" || value < 0n || value >= 1n << 64n)
     || event.timestamp !== event.action.timestamp || event.actionKind !== event.action.kind
     || typeof event.mandateCommitment !== "string" || !/^[0-9a-f]{64}$/.test(event.mandateCommitment)
-    || event.actionDigest !== actionDigestHex(event.action)) {
+    || event.actionDigest !== actionDigestOf(kind.version, event.action)) {
     throw new Error("invalid guard event fields or action digest");
   }
-  if (event.type !== "orynq.conduct.guard.action.v1" && event.type !== "orynq.conduct.guard.denial.v1") {
-    throw new Error("invalid guard event type");
-  }
-  if (event.type === "orynq.conduct.guard.denial.v1"
-    && (typeof event.reason !== "string" || !Object.hasOwn(DENIAL_RULES, event.reason) || event.rule !== DENIAL_RULES[event.reason])) {
+  const { reason, rule } = event as GuardDenialEvent;
+  if (kind.denial && (typeof reason !== "string" || !Object.hasOwn(DENIAL_RULES, reason) || rule !== DENIAL_RULES[reason])) {
     throw new Error("invalid guard denial reason or rule");
   }
-  if (event.type !== "orynq.conduct.guard.denial.v1" && DENIAL_KEYS.some(key => Object.hasOwn(event, key))) throw new Error("unknown guard event field");
+  if (!kind.denial && DENIAL_KEYS.some(key => Object.hasOwn(event, key))) throw new Error("unknown guard event field");
   Object.freeze(event.action);
   return Object.freeze(event);
 }
 
+/** The guard event's encoding, by its type. */
+export const guardEventVersion = (event: GuardEvent): GuardEventVersion => (event.type.endsWith(".v2") ? 2 : 1);
+
+const DECIMAL_WIDTH = 20;
+const dec20 = (value: bigint) => value.toString().padStart(DECIMAL_WIDTH, "0");
+const leafHex = (member: string) => bytesToHex(allowlistLeaf(member));
+
+// Every decimal at 20 digits; the asset as its asset digest and the counterparty or destination as its allowlist leaf.
+function guardEventDataV2(event: GuardEvent): CustomEvent["data"] {
+  const action = event.action.kind === "payment"
+    ? { ...event.action, amount: dec20(event.action.amount), asset: assetDigestHex(event.action.asset), counterparty: leafHex(event.action.counterparty), timestamp: dec20(event.action.timestamp) }
+    : { ...event.action, destination: leafHex(event.action.destination), timestamp: dec20(event.action.timestamp) };
+  return { ...event, seq: dec20(event.seq), timestamp: dec20(event.timestamp), enforcedAt: dec20(event.enforcedAt), action };
+}
+
 export function guardEventData(source: GuardEvent): CustomEvent["data"] {
   const event = snapshotGuardEvent(source);
+  if (guardEventVersion(event) === 2) return guardEventDataV2(event);
   const action = event.action.kind === "payment"
     ? { ...event.action, amount: event.action.amount.toString(), timestamp: event.action.timestamp.toString() }
     : { ...event.action, timestamp: event.action.timestamp.toString() };
@@ -62,7 +96,19 @@ export function guardEventData(source: GuardEvent): CustomEvent["data"] {
 }
 
 function customEventFields(event: GuardEvent, visibility: Visibility) {
-  return { kind: "custom" as const, eventType: GUARD_EVENT_CUSTOM_KIND, visibility, data: guardEventData(event) };
+  const eventType = guardEventVersion(event) === 2 ? GUARD_EVENT_V2_CUSTOM_KIND : GUARD_EVENT_CUSTOM_KIND;
+  return { kind: "custom" as const, eventType, visibility, data: guardEventData(event) };
+}
+
+// A v2 guard run is one trace of its mandate's guard events alone, so each event opens from the rolling root the
+// previous one left: the event the run holds before it must be a v2 guard event of the same mandate.
+function requireDedicatedTrace(run: TraceRun, traced: TraceEvent, event: GuardEvent): void {
+  const at = run.events.indexOf(traced);
+  const before = run.events[at - 1];
+  if (at < 0 || (before !== undefined && !(before.kind === "custom" && before.eventType === GUARD_EVENT_V2_CUSTOM_KIND
+    && before.data.mandateCommitment === event.mandateCommitment))) {
+    throw new Error("a v2 guard event goes only to a process trace that holds its mandate's v2 guard events alone");
+  }
 }
 
 // Trace metadata belongs to the containing run; guard times and sequence stay exact in data.
@@ -74,7 +120,15 @@ export function toProcessTraceEvent(
 }
 
 // The returned promise settles when the trace holds the event. It reports no log head, so a guard refuses it as its
-// only sink: compose it after a durable log append that returns the head, and use enforceAsync.
+// only sink: compose it after a durable log append that returns the head, and use enforceAsync. It rejects a v2 event
+// recorded after any event other than its mandate's previous v2 guard event.
 export function processTraceSink(run: TraceRun, spanId: string, visibility: Visibility = "private"): (event: GuardEvent) => Promise<TraceEvent> {
-  return event => addEvent(run, spanId, customEventFields(event, visibility));
+  return event => {
+    const appended = addEvent(run, spanId, customEventFields(event, visibility));
+    if (guardEventVersion(event) !== 2) return appended;
+    return appended.then(traced => {
+      requireDedicatedTrace(run, traced, event);
+      return traced;
+    });
+  };
 }

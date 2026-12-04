@@ -96,6 +96,16 @@ The guard trusts the history, head and clock its host supplies, and it trusts th
 
 `toProcessTraceEvent` returns the real process-trace `CustomEvent` with `kind: "custom"` and `eventType: "orynq.conduct.guard.v1"`. The caller supplies the containing trace's ID, numeric sequence, ISO timestamp and visibility. Guard sequence, action time, guard clock time (`enforcedAt`) and amounts are lossless decimal strings inside `data`. Both functions check event fields, the denial reason and rule, and action digests before producing JSON-safe data accepted by existing `computeEventHash` and rolling hashes. Action time and guard clock time are independent of the informational trace timestamp. Payload types are `orynq.conduct.guard.action.v1` and `orynq.conduct.guard.denial.v1`; action digests use `orynq:conduct:guard:action:v1|`.
 
+### Guard event v2
+
+`new MandateGuard({ ..., eventVersion: 2 })` writes `orynq.conduct.guard.v2` events instead; a guard writes v1 unless it names 2, and v1 bytes are unchanged. A v2 event has a fixed width so a circuit can open it with one class per template, as [docs/guard-event-v2.cddl](docs/guard-event-v2.cddl) specifies:
+- every decimal (guard sequence, action time, guard clock, amount) is 20 digits, zero-padded;
+- the asset is `assetDigestHex(asset)`, SHA-256 of `orynq:conduct:asset:v1|` and the asset's CBOR text;
+- the counterparty or destination is its allowlist leaf, the leaf `buildAllowlistRoot` hashes, so a membership proof starts from the event's own value;
+- the action digest is `actionDigestV2Hex(action)`, over the fixed-width fields with the domain `orynq:conduct:guard:action:v2` zero-padded to 32 bytes.
+
+Each type string has one encoding: an event of a v2 type with a v1 action digest, or the reverse, is refused, and a guard restores only from a history of its own version. A v2 guard run is one process trace of its mandate's guard events alone, so every event opens from the rolling root the previous one left: `processTraceSink` rejects a v2 event that the trace records after any event other than the same mandate's previous v2 guard event. The trace event hash is process-trace's own (`poi-trace:event:v1|`), unchanged.
+
 ## Scope
 
 The guard does not enforce `agentDid`, `approvedMeasurementSetRoot` or `disclosurePolicy`. It does not authenticate the agent or principal, verify hardware measurements, execute disclosure thresholds, observe bypassed traffic or establish trace completeness. It serializes concurrent guards only through a log that implements the sink contract. Route all outbound effects through guards with a trusted clock and complete durable evidence.

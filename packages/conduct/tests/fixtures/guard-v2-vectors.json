@@ -1,0 +1,115 @@
+{
+  "description": "orynq.conduct.guard.v2 known answers: digests, canonical process-trace event, event hash and one rolling step from genesis, computed by guard-v2-vectors.py with Python hashlib and json, not by the code under test.",
+  "context": {
+    "id": "550e8400-e29b-41d4-a716-000000000000",
+    "seq": 0,
+    "timestamp": "2026-10-27T00:00:00.000Z",
+    "visibility": "private"
+  },
+  "mandateCommitment": "5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a",
+  "genesis": "0a39030ff99fb578718bf7a15460aa1f2c1300c612e4813246a33970854712a4",
+  "cases": [
+    {
+      "name": "payment action",
+      "action": {
+        "kind": "payment",
+        "asset": "lovelace",
+        "amount": "6",
+        "counterparty": "supplier",
+        "timestamp": "7200"
+      },
+      "seq": "0",
+      "enforcedAt": "7200",
+      "actionDigest": "011f249189a16f086aea3ab0db926c33176efc87c2bacd0b5472be91c88733ae",
+      "canonical": "{\"data\":{\"action\":{\"amount\":\"00000000000000000006\",\"asset\":\"e9138211c2d8f882ec63ab6feffce3e0d576ec3ed8efc66b80bb443cb0ce92e0\",\"counterparty\":\"ad30b16c92160ae29cf39bb68be4ce8f1cddc682bbaf8df3e402ed511cc5b4de\",\"kind\":\"payment\",\"timestamp\":\"00000000000000007200\"},\"actionDigest\":\"011f249189a16f086aea3ab0db926c33176efc87c2bacd0b5472be91c88733ae\",\"actionKind\":\"payment\",\"enforcedAt\":\"00000000000000007200\",\"mandateCommitment\":\"5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a\",\"seq\":\"00000000000000000000\",\"timestamp\":\"00000000000000007200\",\"type\":\"orynq.conduct.guard.action.v2\"},\"eventType\":\"orynq.conduct.guard.v2\",\"id\":\"550e8400-e29b-41d4-a716-000000000000\",\"kind\":\"custom\",\"seq\":0,\"timestamp\":\"2026-10-27T00:00:00.000Z\",\"visibility\":\"private\"}",
+      "preimageBytes": 779,
+      "eventHash": "941704dbc92089cf97ba206607294da325f326fa0c9dc1eeb4ddb86e21375821",
+      "rollAfter": "67f119495fb5be44d02675104ea91f5aef25e78d5085a083ddf8825e6ecda438"
+    },
+    {
+      "name": "payment denial",
+      "action": {
+        "kind": "payment",
+        "asset": "lovelace",
+        "amount": "11",
+        "counterparty": "supplier",
+        "timestamp": "7201"
+      },
+      "seq": "1",
+      "enforcedAt": "7202",
+      "reason": "SPEND_CAP_EXCEEDED",
+      "rule": "payment exceeds the remaining window spend cap",
+      "actionDigest": "66b9f1c4c0be7bfb541e948e4e2389513146565c80d6f90b4b095548fed5a8a2",
+      "canonical": "{\"data\":{\"action\":{\"amount\":\"00000000000000000011\",\"asset\":\"e9138211c2d8f882ec63ab6feffce3e0d576ec3ed8efc66b80bb443cb0ce92e0\",\"counterparty\":\"ad30b16c92160ae29cf39bb68be4ce8f1cddc682bbaf8df3e402ed511cc5b4de\",\"kind\":\"payment\",\"timestamp\":\"00000000000000007201\"},\"actionDigest\":\"66b9f1c4c0be7bfb541e948e4e2389513146565c80d6f90b4b095548fed5a8a2\",\"actionKind\":\"payment\",\"enforcedAt\":\"00000000000000007202\",\"mandateCommitment\":\"5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a\",\"reason\":\"SPEND_CAP_EXCEEDED\",\"rule\":\"payment exceeds the remaining window spend cap\",\"seq\":\"00000000000000000001\",\"timestamp\":\"00000000000000007201\",\"type\":\"orynq.conduct.guard.denial.v2\"},\"eventType\":\"orynq.conduct.guard.v2\",\"id\":\"550e8400-e29b-41d4-a716-000000000000\",\"kind\":\"custom\",\"seq\":0,\"timestamp\":\"2026-10-27T00:00:00.000Z\",\"visibility\":\"private\"}",
+      "preimageBytes": 865,
+      "eventHash": "3cdddb8294f0e64597640c9ec7cb74d52b1f97c65edb481bfe43baeefc728626",
+      "rollAfter": "5cade708c5f8ff4e3fb93dcf2e4bd399f0fde2bb5ec879a4ce527f188e829abe"
+    },
+    {
+      "name": "egress action",
+      "action": {
+        "kind": "egress",
+        "destination": "api.example.com",
+        "timestamp": "3"
+      },
+      "seq": "2",
+      "enforcedAt": "3",
+      "actionDigest": "d1ace483b60a1cc7f7476286c108186b29d37b4a077beca16c97b2a763d73450",
+      "canonical": "{\"data\":{\"action\":{\"destination\":\"be188433aad685e2c4fe2a6fed56fc78973483d8f72afb0b9403b682aa791ebf\",\"kind\":\"egress\",\"timestamp\":\"00000000000000000003\"},\"actionDigest\":\"d1ace483b60a1cc7f7476286c108186b29d37b4a077beca16c97b2a763d73450\",\"actionKind\":\"egress\",\"enforcedAt\":\"00000000000000000003\",\"mandateCommitment\":\"5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a\",\"seq\":\"00000000000000000002\",\"timestamp\":\"00000000000000000003\",\"type\":\"orynq.conduct.guard.action.v2\"},\"eventType\":\"orynq.conduct.guard.v2\",\"id\":\"550e8400-e29b-41d4-a716-000000000000\",\"kind\":\"custom\",\"seq\":0,\"timestamp\":\"2026-10-27T00:00:00.000Z\",\"visibility\":\"private\"}",
+      "preimageBytes": 669,
+      "eventHash": "9e0042a60ebc8133f93fcdaa1b6a63b11ada5facdac82487dce3dd1a6f697eca",
+      "rollAfter": "53757df762b070857568e5a8c80572a05eb9352a63dba57963d5657ec93a01da"
+    },
+    {
+      "name": "egress denial",
+      "action": {
+        "kind": "egress",
+        "destination": "elsewhere.example",
+        "timestamp": "3"
+      },
+      "seq": "3",
+      "enforcedAt": "4",
+      "reason": "EGRESS_NOT_ALLOWED",
+      "rule": "destination is not in the egress allowlist",
+      "actionDigest": "650834c90caaac8ce5e9c7586caa0fddf27b177f1e6463cd6f49bbe4f837b059",
+      "canonical": "{\"data\":{\"action\":{\"destination\":\"962a25f71b2bbe029aab8ca46fb6961f0a07c97a264d12aa67316e1cc83d4646\",\"kind\":\"egress\",\"timestamp\":\"00000000000000000003\"},\"actionDigest\":\"650834c90caaac8ce5e9c7586caa0fddf27b177f1e6463cd6f49bbe4f837b059\",\"actionKind\":\"egress\",\"enforcedAt\":\"00000000000000000004\",\"mandateCommitment\":\"5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a\",\"reason\":\"EGRESS_NOT_ALLOWED\",\"rule\":\"destination is not in the egress allowlist\",\"seq\":\"00000000000000000003\",\"timestamp\":\"00000000000000000003\",\"type\":\"orynq.conduct.guard.denial.v2\"},\"eventType\":\"orynq.conduct.guard.v2\",\"id\":\"550e8400-e29b-41d4-a716-000000000000\",\"kind\":\"custom\",\"seq\":0,\"timestamp\":\"2026-10-27T00:00:00.000Z\",\"visibility\":\"private\"}",
+      "preimageBytes": 751,
+      "eventHash": "97716b1e8d59ee97f7324fb2f0c1da1028753c355ec315e8a599e94814cecc29",
+      "rollAfter": "460cebb00ad477153a309e95fc3bd4b963cc9ed85a7933534442ab06f3e9ddbe"
+    },
+    {
+      "name": "uint64 maxima and long identifiers",
+      "action": {
+        "kind": "payment",
+        "asset": "éééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééé",
+        "amount": "18446744073709551615",
+        "counterparty": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+        "timestamp": "18446744073709551615"
+      },
+      "seq": "18446744073709551615",
+      "enforcedAt": "18446744073709551615",
+      "actionDigest": "a7a39fd95346f2675ef4493fb60923b78697e2ba56a4742330b43574135b007a",
+      "canonical": "{\"data\":{\"action\":{\"amount\":\"18446744073709551615\",\"asset\":\"da2f707e48776a62c413268021bce68c8663a93f7bbf8664f4e9db8f2d5ef21f\",\"counterparty\":\"4d45e2c257d7e7b6c6676fd85cde6004a05cd65612b5c16f96bdc3c4b03ee6b3\",\"kind\":\"payment\",\"timestamp\":\"18446744073709551615\"},\"actionDigest\":\"a7a39fd95346f2675ef4493fb60923b78697e2ba56a4742330b43574135b007a\",\"actionKind\":\"payment\",\"enforcedAt\":\"18446744073709551615\",\"mandateCommitment\":\"5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a\",\"seq\":\"18446744073709551615\",\"timestamp\":\"18446744073709551615\",\"type\":\"orynq.conduct.guard.action.v2\"},\"eventType\":\"orynq.conduct.guard.v2\",\"id\":\"550e8400-e29b-41d4-a716-000000000000\",\"kind\":\"custom\",\"seq\":0,\"timestamp\":\"2026-10-27T00:00:00.000Z\",\"visibility\":\"private\"}",
+      "preimageBytes": 779,
+      "eventHash": "0a8c154678ee2bcc40e11e13b071f2a2d3628c8eb2c6ad77289b540c88eaa055",
+      "rollAfter": "c43039a4e302bc11972d57685d863f5e0d6d6d2a58694f6098f57aaf550b5aa6"
+    },
+    {
+      "name": "smallest values",
+      "action": {
+        "kind": "payment",
+        "asset": "A",
+        "amount": "1",
+        "counterparty": "b",
+        "timestamp": "0"
+      },
+      "seq": "0",
+      "enforcedAt": "0",
+      "actionDigest": "e3ad1b181ed74d0f04cb45a61e5bdbc7410383975b556f878ac74a2bf4ff76ba",
+      "canonical": "{\"data\":{\"action\":{\"amount\":\"00000000000000000001\",\"asset\":\"e39fd8329ff46034fccabe44fc01e2aa7d11b81165ec6f1370614892af12ce5f\",\"counterparty\":\"6a32a01b75d9327ffd3a5449595581ae00339bfe819889b3839be844a15e605d\",\"kind\":\"payment\",\"timestamp\":\"00000000000000000000\"},\"actionDigest\":\"e3ad1b181ed74d0f04cb45a61e5bdbc7410383975b556f878ac74a2bf4ff76ba\",\"actionKind\":\"payment\",\"enforcedAt\":\"00000000000000000000\",\"mandateCommitment\":\"5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a\",\"seq\":\"00000000000000000000\",\"timestamp\":\"00000000000000000000\",\"type\":\"orynq.conduct.guard.action.v2\"},\"eventType\":\"orynq.conduct.guard.v2\",\"id\":\"550e8400-e29b-41d4-a716-000000000000\",\"kind\":\"custom\",\"seq\":0,\"timestamp\":\"2026-10-27T00:00:00.000Z\",\"visibility\":\"private\"}",
+      "preimageBytes": 779,
+      "eventHash": "97bfc9c1b139c971ad734b10ddec8ed878380670114f4aa674661361f13e3192",
+      "rollAfter": "72260efa6418573cad4d434a04f871cfdfb21b59d934d64fc34fab5cda49e3ec"
+    }
+  ]
+}

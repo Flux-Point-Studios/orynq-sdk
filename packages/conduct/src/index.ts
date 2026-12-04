@@ -67,15 +67,20 @@ export type {
 
 export {
   ACTION_DIGEST_DOMAIN,
+  ACTION_DIGEST_V2_DOMAIN,
+  ASSET_DIGEST_DOMAIN,
   actionDigest,
   actionDigestHex,
+  actionDigestV2Hex,
+  assetDigestHex,
 } from "./actions.js";
 export type { EgressAction, GuardAction, PaymentAction } from "./actions.js";
-export { GUARD_EVENT_CUSTOM_KIND, processTraceSink, toProcessTraceEvent } from "./events.js";
+export { GUARD_EVENT_CUSTOM_KIND, GUARD_EVENT_V2_CUSTOM_KIND, processTraceSink, toProcessTraceEvent } from "./events.js";
 export type {
   GuardActionEvent,
   GuardDenialEvent,
   GuardEvent,
+  GuardEventVersion,
 } from "./events.js";
 export {
   GUARD_LOG_DOMAIN,

@@ -31,7 +31,7 @@ const review = [
   ["M9_trace_drops_mandateCommitment", "events.ts", "return { ...event, seq: event.seq.toString(),", "return { ...event, mandateCommitment: undefined, seq: event.seq.toString(),"],
   ["M10_digest_omits_counterparty", "actions.ts", "          [3n, action.counterparty],\n", ""],
   ["M11_digest_domain_changed", "actions.ts", "orynq:conduct:guard:action:v1|", "orynq:conduct:guard:action:v9|"],
-  ["M12_CTRL_denial_typed_as_action", "guard.ts", "type: \"orynq.conduct.guard.denial.v1\",\n          ...base,", "type: \"orynq.conduct.guard.action.v1\" as \"orynq.conduct.guard.denial.v1\",\n          ...base,"],
+  ["M12_CTRL_denial_typed_as_action", "guard.ts", "type: types.denial,\n          ...base,", "type: types.action as typeof types.denial,\n          ...base,"],
   ["M13_CTRL_no_action_copy", "guard.ts", "    action = { ...action };\n    validateAction(action);\n    if (typeof enforcedAt", "    validateAction(action);\n    if (typeof enforcedAt"],
   ["M14_CTRL_cap_exact_denied", "guard.ts", "if (spent + action.amount > cap.amount) {", "if (spent + action.amount >= cap.amount) {"],
   ["M15_digest_omits_timestamp", "actions.ts", "          [4n, action.timestamp],\n", ""],
@@ -74,9 +74,9 @@ const rereview = [
   ["N33_evaluate_action_copy_removed", "guard.ts", "    action = { ...action };\n    validateAction(action);\n    const { validityWindow }", "    validateAction(action);\n    const { validityWindow }"],
   ["N34_replay_snapshot_skipped", "guard.ts", "const event = snapshotGuardEvent(source);", "const event = source;"],
   ["E01_event_unknown_key_check_removed", "events.ts", "snapshotRecord(source, [], \"unknown guard event field\", [...GUARD_EVENT_KEYS, ...DENIAL_KEYS])", "Object.freeze({ ...source })"],
-  ["E02_event_digest_check_removed", "events.ts", "\n    || event.actionDigest !== actionDigestHex(event.action)) {", ") {"],
-  ["E03_event_denial_rule_check_removed", "events.ts", "if (event.type === \"orynq.conduct.guard.denial.v1\"\n    && (typeof event.reason !== \"string\" || !Object.hasOwn(DENIAL_RULES, event.reason) || event.rule !== DENIAL_RULES[event.reason])) {", "if (false) {"],
-  ["E04_event_type_check_removed", "events.ts", "if (event.type !== \"orynq.conduct.guard.action.v1\" && event.type !== \"orynq.conduct.guard.denial.v1\") {", "if (false) {"],
+  ["E02_event_digest_check_removed", "events.ts", "\n    || event.actionDigest !== actionDigestOf(kind.version, event.action)) {", ") {"],
+  ["E03_event_denial_rule_check_removed", "events.ts", "if (kind.denial && (typeof reason !== \"string\" || !Object.hasOwn(DENIAL_RULES, reason) || rule !== DENIAL_RULES[reason])) {", "if (false) {"],
+  ["E04_event_type_check_removed", "events.ts", "Object.hasOwn(EVENT_TYPES, event.type) ? EVENT_TYPES[event.type] : undefined;", "Object.hasOwn(EVENT_TYPES, event.type) ? EVENT_TYPES[event.type] : EVENT_TYPES[\"orynq.conduct.guard.action.v1\"];"],
   ["E05_event_time_kind_binding_removed", "events.ts", "\n    || event.timestamp !== event.action.timestamp || event.actionKind !== event.action.kind", ""],
   ["E06_event_commitment_format_removed", "events.ts", "\n    || typeof event.mandateCommitment !== \"string\" || !/^[0-9a-f]{64}$/.test(event.mandateCommitment)", ""],
   ["E07_event_uint64_removed", "events.ts", "if ([event.seq, event.timestamp, event.enforcedAt].some(value => typeof value !== \"bigint\" || value < 0n || value >= 1n << 64n)", "if (false"],
@@ -117,8 +117,8 @@ const accounting = [
   ["H14_head_domain_dropped", "log.ts", "    .update(GUARD_LOG_DOMAIN)\n", ""],
   ["H15_future_action_time_allowed", "guard.ts", "    if (action.timestamp > enforcedAt) throw new Error(\"action timestamp must not be later than the guard clock\");\n", ""],
   ["H16_evaluate_notBefore_removed", "guard.ts", "    if (action.timestamp < validityWindow.notBefore) return deny(\"MANDATE_NOT_YET_VALID\");\n", ""],
-  ["H17_denial_reason_type_unchecked", "events.ts", "typeof event.reason !== \"string\" || ", ""],
-  ["H18_trace_sink_detached", "events.ts", "  return event => addEvent(run, spanId, customEventFields(event, visibility));", "  return event => (void addEvent(run, spanId, customEventFields(event, visibility)), Promise.resolve(undefined as never));"],
+  ["H17_denial_reason_type_unchecked", "events.ts", "typeof reason !== \"string\" || ", ""],
+  ["H18_trace_sink_detached", "events.ts", "    const appended = addEvent(run, spanId, customEventFields(event, visibility));", "    const appended = (void addEvent(run, spanId, customEventFields(event, visibility)), Promise.resolve(undefined as never));"],
   ["H19_trace_sink_ignores_visibility", "events.ts", "customEventFields(event, visibility));", "customEventFields(event, \"private\"));"],
   ["H20_spend_window_never_resets", "guard.ts", "      if (window !== this.spendWindow) {\n        this.spendWindow = window;\n        this.windowSpent = 0n;\n      }\n", ""],
   ["H21_spend_reported_for_every_window", "guard.ts", "return this.windowIndex(timestamp) === this.spendWindow ? this.windowSpent : 0n;", "return this.windowSpent;"],
@@ -144,7 +144,7 @@ const appendContract = [
 
 // Outputs the second skeptic review found unpinned (their K numbering), now asserted.
 const skeptic = [
-  ["K02_trace_sink_ignores_spanId", "events.ts", "  return event => addEvent(run, spanId, customEventFields(event, visibility));", "  return event => addEvent(run, run.spans[0]!.id, customEventFields(event, visibility));"],
+  ["K02_trace_sink_ignores_spanId", "events.ts", "    const appended = addEvent(run, spanId, customEventFields(event, visibility));", "    const appended = addEvent(run, run.spans[0]!.id, customEventFields(event, visibility));"],
   ["K03_config_error_drops_cause", "guard.ts", "    throw new GuardConfigError(message, { cause });", "    throw new GuardConfigError(message);"],
   ["K05_head_count_bound_exclusive", "log.ts", "count > 1n << 64n", "count >= 1n << 64n"],
   ["K06_denied_payment_without_sink_enforced", "guard.ts", paymentSinkCheck, 'if (prepared.decision.allowed && prepared.event.actionKind === "payment" && !sink)'],
@@ -182,4 +182,22 @@ const endorsementControls = [
   ["S11_epoch_network_unchecked", "checkpoint.ts", "      network: identifier(epoch.network),", "      network: epoch.network,"],
 ];
 
-export const mutants = [...review, ...rereview, ...accounting, ...appendContract, ...skeptic, ...confirmedHead, ...endorsementControls];
+// orynq.conduct.guard.v2: the fixed-width decimals, the domain-separated identifier digests, the type-to-encoding
+// binding, the v2 action digest, the opt-in encoding and the one dedicated trace per mandate run.
+const guardV2 = [
+  ["W01_v2_decimal_width_19", "events.ts", "const DECIMAL_WIDTH = 20;", "const DECIMAL_WIDTH = 19;"],
+  ["W02_v2_decimal_width_21", "events.ts", "const DECIMAL_WIDTH = 20;", "const DECIMAL_WIDTH = 21;"],
+  ["W03_v2_asset_digest_undomained", "actions.ts", ".update(ASSET_DIGEST_DOMAIN).update(cborEncode(asset))", ".update(cborEncode(asset))"],
+  ["W04_v2_party_digest_undomained", "events.ts", "const leafHex = (member: string) => bytesToHex(allowlistLeaf(member));", "const leafHex = (member: string) => process.getBuiltinModule(\"node:crypto\").createHash(\"sha256\").update(member).digest(\"hex\");"],
+  ["W05_v2_type_on_v1_bytes", "events.ts", "  if (guardEventVersion(event) === 2) return guardEventDataV2(event);\n", ""],
+  ["W06_v2_type_accepts_v1_digest", "events.ts", "event.actionDigest !== actionDigestOf(kind.version, event.action)", "![actionDigestHex(event.action), actionDigestV2Hex(event.action)].includes(event.actionDigest)"],
+  ["W07_v2_action_digest_drops_timestamp", "actions.ts", "allowlistLeaf(action.counterparty), u64le(action.timestamp)]", "allowlistLeaf(action.counterparty), u64le(0n)]"],
+  ["W08_v2_action_digest_domain_unpadded", "actions.ts", "  const domain = new Uint8Array(32);\n  domain.set(new TextEncoder().encode(ACTION_DIGEST_V2_DOMAIN));\n", "  const domain = new TextEncoder().encode(ACTION_DIGEST_V2_DOMAIN);\n"],
+  ["W09_default_encoding_v2", "guard.ts", "history, eventVersion = 1 } = config;", "history, eventVersion = 2 } = config;"],
+  ["W10_encoding_unchecked", "guard.ts", "    if (eventVersion !== 1 && eventVersion !== 2) throw new GuardConfigError(\"eventVersion must be 1 or 2\");\n", ""],
+  ["W11_dedicated_trace_unchecked", "events.ts", "      requireDedicatedTrace(run, traced, event);\n", ""],
+  ["W12_dedicated_trace_any_mandate", "events.ts", "\n    && before.data.mandateCommitment === event.mandateCommitment", ""],
+  ["W13_dedicated_trace_any_guard_event", "events.ts", "before.eventType === GUARD_EVENT_V2_CUSTOM_KIND", "before.eventType.startsWith(\"orynq.conduct.guard.\")"],
+];
+
+export const mutants = [...review, ...rereview, ...accounting, ...appendContract, ...skeptic, ...confirmedHead, ...endorsementControls, ...guardV2];

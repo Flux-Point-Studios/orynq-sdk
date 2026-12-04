@@ -1,0 +1,63 @@
+; Orynq conduct guard event v2: the `data` of a process-trace CustomEvent
+; with eventType "orynq.conduct.guard.v2". Normative CDDL, over the JSON data
+; model (RFC 8610 appendix E).
+;
+; The event is hashed by process-trace unchanged: SHA-256 of
+; "poi-trace:event:v1|" and the event's canonical JSON (keys sorted, no
+; whitespace). Every value below has a fixed width except `reason` and `rule`,
+; which are fixed per denial reason, so a payment action event is 779 bytes of
+; preimage at a one-digit trace sequence and visibility "private".
+;
+; Digests:
+;   asset_digest  = SHA-256("orynq:conduct:asset:v1|" || CBOR text(asset))
+;   party_digest  = allowlist leaf of the counterparty or destination:
+;                   SHA-256("orynq:conduct:allowlist:leaf:v1|" || CBOR text(party))
+;   action_digest = SHA-256(pad32("orynq:conduct:guard:action:v2") || kind
+;                   (0 payment, 1 egress) || asset_digest (32 zero bytes for
+;                   egress) || u64le(amount, 0 for egress) || party_digest
+;                   || u64le(timestamp))
+
+guard_event_v2 = guard_action_v2 / guard_denial_v2
+
+guard_action_v2 = {
+  common_v2,
+  "type": "orynq.conduct.guard.action.v2",
+}
+
+guard_denial_v2 = {
+  common_v2,
+  "type": "orynq.conduct.guard.denial.v2",
+  "reason": denial_reason,
+  "rule": text,              ; the reason's fixed rule text
+}
+
+common_v2 = (
+  "action": payment_v2 / egress_v2,
+  "actionDigest": hex64,     ; action_digest
+  "actionKind": "payment" / "egress",
+  "enforcedAt": dec20,       ; guard clock, Unix seconds
+  "mandateCommitment": hex64,
+  "seq": dec20,              ; guard log position
+  "timestamp": dec20,        ; action time, equal to action.timestamp
+)
+
+payment_v2 = {
+  "amount": dec20,           ; at least 1
+  "asset": hex64,            ; asset_digest
+  "counterparty": hex64,     ; party_digest
+  "kind": "payment",
+  "timestamp": dec20,
+}
+
+egress_v2 = {
+  "destination": hex64,      ; party_digest
+  "kind": "egress",
+  "timestamp": dec20,
+}
+
+denial_reason = "MANDATE_NOT_YET_VALID" / "MANDATE_EXPIRED" / "ASSET_MISMATCH" /
+  "COUNTERPARTY_NOT_ALLOWED" / "SPEND_CAP_EXCEEDED" / "EGRESS_DENIED" / "EGRESS_NOT_ALLOWED"
+
+; A uint64 as exactly 20 decimal digits, zero-padded.
+dec20 = text .regexp "[0-9]{20}"
+hex64 = text .regexp "[0-9a-f]{64}"
