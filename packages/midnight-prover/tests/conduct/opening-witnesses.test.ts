@@ -3,7 +3,8 @@ import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { CLASSES } from "../../scripts/conduct/template.mjs";
 import { unitDir } from "./harness.js";
-import { OPENINGS_UNIT, privateInputs, witnessFunctions, witnessWidth } from "./openings.js";
+import { stepWitnessFunctions } from "../../src/conduct/step-opening.js";
+import { OPENINGS_UNIT, privateInputs, witnessWidth } from "./openings.js";
 
 const CIRCUITS = [...Object.keys(CLASSES.openings.events), ...Object.keys(CLASSES.openings.mandates)];
 
@@ -11,7 +12,7 @@ const CIRCUITS = [...Object.keys(CLASSES.openings.events), ...Object.keys(CLASSE
 // answered it again would hide such a read, so every opening test runs with witnesses that refuse it.
 describe("T-B19 every opening circuit reads each witness once", () => {
   it("the test witnesses refuse a second read of any witness in one circuit run", () => {
-    const read = witnessFunctions({ ev_x_amount: Uint8Array.of(0x35) }) as Record<string, (context: { privateState: unknown }) => unknown>;
+    const read = stepWitnessFunctions({ ev_x_amount: Uint8Array.of(0x35) }) as Record<string, (context: { privateState: unknown }) => unknown>;
     expect(read.ev_x_amount!({ privateState: "p" })).toEqual(["p", [0x35n]]);
     expect(() => read.ev_x_amount!({ privateState: "p" })).toThrow("witness ev_x_amount read twice");
   });

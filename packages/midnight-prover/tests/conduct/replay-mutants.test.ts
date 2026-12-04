@@ -3,13 +3,14 @@ import { resolve } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import { CONDUCT_CHAIN_GENESIS_ROOT, CONDUCT_GENESIS_CURSOR, mandateCommitmentHex, type ConductReplayCursor } from "@fluxpointstudios/orynq-sdk-conduct";
 import { describe, expect, it } from "vitest";
-import { replayCursor, replayDeployState, type ReplayCheckpoint } from "../../src/conduct-replay.js";
+import { genesisCheckpoint, replayCursor, replayDeployState, type ReplayCheckpoint } from "../../src/conduct-replay.js";
 import { endorse, endorsersFor, PINNED_KEYS, readOf } from "./endorsing.js";
 import { ASSERT_CALL, generatedSource, loadUnit } from "./harness.js";
 import {
-  constructedReplay, deployReplay, deployState, genesisCheckpoint, REPLAY_EQUIVALENT_MUTANTS, REPLAY_MUTANTS, replayBuild, tracedPayments, withFieldsOf, type RecordedPayment, type ReplayDeployment,
+  constructedReplay, deployReplay, deployState, REPLAY_EQUIVALENT_MUTANTS, REPLAY_MUTANTS, replayBuild, tracedPayments, withFieldsOf, type RecordedPayment, type ReplayDeployment,
 } from "./replay.js";
-import { runCase, STEP_FIXTURE, stepOpeningOf, worldOf, type StepOpening } from "./steps.js";
+import { stepOpeningOf, type StepOpening } from "../../src/conduct/step-opening.js";
+import { runCase, STEP_FIXTURE, worldOf } from "./steps.js";
 
 const cumulative = STEP_FIXTURE.cases.find(c => c.name === "cumulative")!;
 // Cap 9 in windows of 4 s.

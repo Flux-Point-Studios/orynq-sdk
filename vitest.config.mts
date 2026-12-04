@@ -14,6 +14,7 @@ export default defineConfig({
       '@fluxpointstudios/orynq-sdk-core/broker-wire': resolve(root, 'packages/core/src/broker-wire/index.ts'),
       '@fluxpointstudios/orynq-sdk-credential-broker-windows/frontend': resolve(root, 'packages/credential-broker-windows/src/frontend.ts'),
       '@fluxpointstudios/orynq-sdk-anchors-midnight/journal': resolve(root, 'packages/anchors-midnight/src/journal.ts'),
+      '@fluxpointstudios/orynq-sdk-midnight-prover/conduct-replay': resolve(root, 'packages/midnight-prover/src/conduct-replay.ts'),
       // Main package aliases
       '@fluxpointstudios/orynq-sdk-anchors-cardano': resolve(root, 'packages/anchors-cardano/src/index.ts'),
       '@fluxpointstudios/orynq-sdk-anchors-materios': resolve(root, 'packages/anchors-materios/src/index.ts'),

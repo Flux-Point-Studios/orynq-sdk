@@ -5,11 +5,11 @@ import { describe, expect, it } from "vitest";
 import { REPLAY_V1_CLASSES } from "../../scripts/conduct/template.mjs";
 import { unitDir } from "./harness.js";
 
-interface CircuitPin { zkirSha256: string; k: number; rows: number; ops: Record<string, number> }
+interface CircuitPin { zkirSha256: string; k: number; rows: number; ops: Record<string, number>; bzkirSha256?: string }
 interface Pins {
   toolchain: Record<string, string>;
   sources: Record<string, string>;
-  units: Record<string, { pureExportInvariant?: boolean; circuits: Record<string, CircuitPin> }>;
+  units: Record<string, { pureExportInvariant?: boolean; files?: Record<string, string>; circuits: Record<string, CircuitPin> }>;
 }
 
 const pkg = resolve(import.meta.dirname, "../..");
@@ -46,17 +46,25 @@ describe("conduct circuit pins", () => {
     }
   });
 
+  it("the compiled replay unit under test carries its pinned binary IR and generated contract code", () => {
+    const { files, circuits } = pins().units.replay!;
+    expect(Object.keys(files!)).toEqual(["compiler/contract-info.json", "contract/index.js"]);
+    for (const [file, pin] of Object.entries(files!)) expect(sha256(relative(pkg, join(unitDir("replay"), file))), file).toBe(pin);
+    for (const [name, pin] of Object.entries(circuits)) expect(sha256(relative(pkg, join(unitDir("replay"), `zkir/${name}.bzkir`))), name).toBe(pin.bzkirSha256);
+  });
+
   // compile-conduct writes this only after an unexported recompile yielded identical ZKIR; it refuses otherwise, which
   // compile-conduct.test.ts exercises with a perturbing compiler.
   it.each(["predicate", "openings", "steps"])("T-A15: pin that exporting the %s unit's pure circuits leaves its provable circuits' ZKIR unchanged", unit => {
     expect(pins().units[unit]!.pureExportInvariant).toBe(true);
   });
 
-  it("pin k, rows, an op histogram and the ZKIR hash of every circuit", () => {
+  // A keyed replay build also proves with its binary IR and runs its generated contract code, so the replay pins both.
+  it("pin k, rows, an op histogram and the ZKIR hash of every circuit, and the replay's binary IR hash", () => {
     for (const [unit, { circuits }] of Object.entries(pins().units)) {
       for (const [name, pin] of Object.entries(circuits)) {
         const label = `${unit}/${name}`;
-        expect(Object.keys(pin), label).toEqual(["zkirSha256", "k", "rows", "ops"]);
+        expect(Object.keys(pin), label).toEqual(["zkirSha256", "k", "rows", "ops", ...(unit === "replay" ? ["bzkirSha256"] : [])]);
         expect(Number.isInteger(pin.k), label).toBe(true);
         expect(Number.isInteger(pin.rows), label).toBe(true);
         expect(Number.isInteger(pin.ops.total), label).toBe(true);

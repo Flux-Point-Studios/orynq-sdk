@@ -18,7 +18,7 @@ import {
   type FinalTransaction, type MidnightSource, type SignedKnownAuthors,
 } from "@fluxpointstudios/orynq-sdk-anchors-midnight";
 import { chainView, openJournal, type AnchorKey } from "@fluxpointstudios/orynq-sdk-anchors-midnight/journal";
-import { CONDUCT_CHAIN_GENESIS_ROOT, CONDUCT_GENESIS_CURSOR, encodeMandate, mandateCommitmentHex, type MandateV1 } from "@fluxpointstudios/orynq-sdk-conduct";
+import { CONDUCT_CHAIN_GENESIS_ROOT, CONDUCT_GENESIS_CURSOR, encodeMandate, mandateCommitmentHex } from "@fluxpointstudios/orynq-sdk-conduct";
 import { networkEndpoints } from "../src/endpoints.js";
 import { validateOnNode, type NodeValidity } from "../src/broadcast.js";
 import { recoverJournalledReceipt } from "../src/receipt-recovery.js";
@@ -28,10 +28,11 @@ import {
 import { syncWithCheckpoints } from "../src/sync.js";
 import { openWallet, type OperatorWallet } from "../src/wallet.js";
 import { provingService } from "../src/zk.js";
-import { actionOf, STEP_FIXTURE, stepOpeningOf, stepWorld, traceWorld, type StepOpening, type StepWorld } from "../../midnight-prover/tests/conduct/steps.js";
-import { replayDeployState } from "../../midnight-prover/src/conduct-replay.js";
-import { keyedBuild, loadKeyedReplay, replayCall, replayDeploy, replayLedger, type KeyedReplay } from "../../midnight-prover/tests/conduct/replay-ledger9.js";
-import { genesisCheckpoint } from "../../midnight-prover/tests/conduct/replay.js";
+import {
+  genesisCheckpoint, keyedBuild, loadKeyedReplay, replayCall, replayDeploy, replayDeployState, replayLedger, type KeyedReplay, type StepOpening,
+  type StepWorld,
+} from "@fluxpointstudios/orynq-sdk-midnight-prover/conduct-replay";
+import { guardedPayment, syntheticWorld } from "./conduct-step.js";
 
 const NETWORK = "preprod" as const;
 const PREPROD_GENESIS = "df831b09a8baa92badf47762ce5ac439b7e47e3ed3d39600cfdd44fad552361b";
@@ -48,8 +49,7 @@ const PATHS = {
   session: join(home, ".secrets/orynq-midnight-read-oneam-preprod/session.json"),
   zk: join(home, ".cache/orynq-midnight/zk"),
   state: join(home, ".local/state/orynq-midnight/poac-preprod"),
-  keyed: join(prover, "conduct-managed/replay-keyed"),
-  pinned: join(prover, "conduct-managed/replay"),
+  keyed: join(prover, "conduct-keyed/replay"),
 };
 
 const hex = (bytes: Uint8Array) => Buffer.from(bytes).toString("hex");
@@ -102,19 +102,15 @@ async function assertPreprod(source: MidnightSource) {
 async function mandateAndStep(dir: string): Promise<{ world: StepWorld; opening: StepOpening; record: Record<string, unknown> }> {
   const file = join(dir, "conduct-step.json");
   if (existsSync(file)) return decode(readPrivateFile(file));
-  const base = stepWorld(STEP_FIXTURE.mandate);
-  const mandate: MandateV1 = { ...base.mandate, mandateId: new Uint8Array(randomBytes(16)) };
-  const world: StepWorld = { ...base, mandate };
-  const step = STEP_FIXTURE.cases.find(c => c.name === "cumulative")!.steps[0]!;
-  const [traced] = await traceWorld(world, [{ action: actionOf(step) }], 0);
-  if (!traced!.decision.allowed) throw new Error("the guard refused the synthetic payment");
-  const opening = stepOpeningOf(traced!, world);
+  const world = syntheticWorld(new Uint8Array(randomBytes(16)));
+  const { mandate } = world;
+  const { action, decision, guardEvent, rollBefore, rollAfter, opening } = await guardedPayment(world);
   const cbor = encodeMandate(mandate);
   const record = {
     mandate: { mandateId: hex(mandate.mandateId), commitment: mandateCommitmentHex(mandate), cborSha256: sha256(cbor), cborHex: hex(cbor), principalDid: mandate.principalDid, agentDid: mandate.agentDid, spendCap: mandate.spendCap, validityWindow: mandate.validityWindow },
-    action: traced!.action, decision: traced!.decision, verdict: traced!.verdict,
-    guardEvent: { seq: traced!.guardEvent.seq, actionDigest: traced!.guardEvent.actionDigest, mandateCommitment: traced!.guardEvent.mandateCommitment },
-    trace: { rollBefore: traced!.rollBefore, rollAfter: traced!.rollAfter },
+    action, decision, verdict: Number(opening.statement.verdict),
+    guardEvent: { seq: guardEvent.seq, actionDigest: guardEvent.actionDigest, mandateCommitment: guardEvent.mandateCommitment },
+    trace: { rollBefore, rollAfter },
     circuit: opening.circuit,
   };
   writePrivateFile(file, encode({ world, opening, record }));
@@ -212,8 +208,7 @@ async function runLocked(intent: Intent, intentSha256: string, cap: bigint, out:
   const endpoints = networkEndpoints(NETWORK, { oneamSessionFile: PATHS.session });
   const source = midnightSource(endpoints);
   log("chain", { ...(await assertPreprod(source)), runtime: await assertKnownRuntime(source, NETWORK, [LEDGER9_RUNTIME]), intentSha256 });
-  const pins = JSON.parse(readFileSync(join(prover, "circuits/conduct/pins.json"), "utf8"));
-  const replay: KeyedReplay = await loadKeyedReplay(PATHS.keyed, PATHS.pinned, pins);
+  const replay: KeyedReplay = await loadKeyedReplay(PATHS.keyed);
   const verifierKeys = Object.fromEntries([...replay.keys].map(([name, key]) => [name, sha256(key.verifierKey)]));
   log("replay-build", { verifierKeys });
   if (JSON.stringify(Object.entries(verifierKeys).sort()) !== JSON.stringify(Object.entries(intent.verifierKeys).sort())) throw new Error("the keyed replay build's verifier keys are not the approved ones");

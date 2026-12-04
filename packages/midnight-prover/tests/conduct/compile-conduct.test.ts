@@ -2,7 +2,7 @@ import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join, resolve } from "node:path";
+import { dirname, join, relative, resolve, sep } from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
 import { OPENINGS_MUTANTS } from "./openings.js";
 
@@ -72,6 +72,20 @@ describe("compile-conduct output", () => {
         .map(source => resolve(dirname(file), map.sourceRoot ?? "", source)).filter(path => !existsSync(path)).map(path => `${name}: ${path}`);
     });
     expect(missing).toEqual([]);
+  });
+
+  // compactc writes a keyed build's source map relative to the directory it ran in, which under conduct-managed the
+  // test above would read and fail on; the README's keying, its integrations and the preprod rehearsal share one
+  // directory outside it.
+  it("the keyed replay build is written, read and rehearsed in one directory outside conduct-managed", () => {
+    const readme = readFileSync(join(pkg, "onchain/conduct-v1/README.md"), "utf8");
+    const written = [...readme.matchAll(/^ *cd (\S+)\n *"\$\{COMPACTC:-compactc\}" replay\.compact (\S+)$/gm)].map(([, cwd, out]) => resolve(pkg, cwd!, out!));
+    const read = [...readme.matchAll(/tests\/conduct-replay(?:-ledger9)?\.integration\.ts (\S+)/g)].map(([, dir]) => resolve(pkg, dir!));
+    const rehearsal = readFileSync(join(pkg, "../anchors-midnight-submit/rehearsal/conduct-preprod.ts"), "utf8");
+    const rehearsed = [...rehearsal.matchAll(/\bkeyed: join\(prover, "([^"]+)"\)/g)].map(([, dir]) => resolve(pkg, dir!));
+    expect([written.length, read.length, rehearsed.length]).toEqual([1, 2, 1]);
+    expect(new Set([...written, ...read, ...rehearsed])).toEqual(new Set(written));
+    expect(relative(join(pkg, "conduct-managed"), written[0]!).split(sep)[0]).toBe("..");
   });
 
   // Only the predicate mutants are checked at ZKIR; the openings mutants are judged by their generated JS and the

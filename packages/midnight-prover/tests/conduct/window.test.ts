@@ -2,7 +2,8 @@ import { MandateGuard, type MandateV1 } from "@fluxpointstudios/orynq-sdk-conduc
 import { describe, expect, it } from "vitest";
 import { MAX_U64 } from "./cases.js";
 import { loadUnit } from "./harness.js";
-import { rederivedStep, runCase, STEP_FIXTURE, stepOpeningOf, stepOutcome, STEPS_UNIT, stepWorld, withStepWitness, worldOf, type WindowSplit } from "./steps.js";
+import { stepOpeningOf, type WindowSplit } from "../../src/conduct/step-opening.js";
+import { rederivedStep, runCase, STEP_FIXTURE, stepOutcome, STEPS_UNIT, stepWorld, withStepWitness, worldOf } from "./steps.js";
 
 const { pureCircuits } = await loadUnit(STEPS_UNIT);
 

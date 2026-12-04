@@ -12,7 +12,8 @@ import { spanCircuit, spanOpening } from "../../scripts/conduct/bench.mjs";
 import { classify, eventSegments } from "../../scripts/conduct/template.mjs";
 import { prepareCheck, runLedger } from "./harness.js";
 import { settle } from "./openings.js";
-import { STEP_FIXTURE, stepWitnessFunctions, stepWorld, type StepWitness, type WitnessRecord } from "./steps.js";
+import { stepWitnessFunctions, type StepWitness, type WitnessRecord } from "../../src/conduct/step-opening.js";
+import { STEP_FIXTURE, stepWorld } from "./steps.js";
 
 const pkg = resolve(import.meta.dirname, "../..");
 const UNIT = "bench/span";

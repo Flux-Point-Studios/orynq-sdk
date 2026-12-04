@@ -4,7 +4,8 @@ import { unitSource } from "./harness.js";
 import { mandateOpeningOf } from "./mandates.js";
 import { OPENINGS_UNIT, runOpening } from "./openings.js";
 import { mandateAtoms, weld } from "./statement-checker.js";
-import { rederivedStep, runCase, runStep, STEP_FIXTURE, stepOpeningOf, stepOutcome, STEPS_UNIT, stepWorld, traceWorld, worldOf, type FixtureCase } from "./steps.js";
+import { stepOpeningOf } from "../../src/conduct/step-opening.js";
+import { rederivedStep, runCase, runStep, STEP_FIXTURE, stepOutcome, STEPS_UNIT, stepWorld, traceWorld, worldOf, type FixtureCase } from "./steps.js";
 
 type Statement = Record<string, Uint8Array | bigint>;
 const caseOf = (name: string): FixtureCase => STEP_FIXTURE.cases.find(c => c.name === name)!;

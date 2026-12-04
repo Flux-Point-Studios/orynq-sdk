@@ -3,9 +3,10 @@ import { describe, expect, it } from "vitest";
 import { MAX_U64 } from "./cases.js";
 import { fieldVariants, latin1 } from "./openings.js";
 import { chain, mandateAtoms, type RollStatement } from "./statement-checker.js";
+import { atomsOf, stepOpeningOf, type MandateAtoms, type StepOpening, type StepWitness, type StepWorld } from "../../src/conduct/step-opening.js";
 import {
-  acceptedMutations, atomsOf, checkStep, maxStep, rederivedStep, refusedByAssert, runCase, runStep, STEP_CLASSES, STEP_FIELDS, STEP_FIXTURE, stepMutations, stepOpeningOf, stepOutcome,
-  stepWorld, withClaim, withStepWitness, worldOf, type FixtureCase, type MandateAtoms, type StepOpening, type StepWitness, type StepWorld, type TracedStep,
+  acceptedMutations, checkStep, maxStep, rederivedStep, refusedByAssert, runCase, runStep, STEP_CLASSES, STEP_FIELDS, STEP_FIXTURE, stepMutations, stepOutcome,
+  stepWorld, withClaim, withStepWitness, worldOf, type FixtureCase, type TracedStep,
 } from "./steps.js";
 
 const CASES = STEP_FIXTURE.cases;

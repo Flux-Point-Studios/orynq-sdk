@@ -39,6 +39,23 @@
       "status": "experimental"
     },
     {
+      "id": "conduct-replay-builders",
+      "name": "Conduct replay builders",
+      "desc": "What an integrator, the preprod rehearsal and a runner build a conduct replay checkpoint from, exported from midnight-prover's ./conduct-replay. checkKeyedBuild refuses a keyed replay build (compactc's output with keys) unless its circuits are exactly the replay circuits circuits/conduct/pins.json pins, each one's ZKIR and binary IR have their pinned sha256, and its generated contract code (contract/index.js, compiler/contract-info.json, pinned by compile-conduct) matches its pins; it does not check keys, whose digest an endorser pins. loadKeyedReplay reads the build once, verifies those bytes and imports the contract from exactly them, with each circuit's key material; keyedBuild gives the ReplayBuild replayDeployState deploys. replayDeploy and replayCall build the unproven ledger 9 deploy and step call (partitioned with the chain's parameters), replayLedger reads a replay's ledger, genesisCheckpoint is a mandate's first checkpoint. stepOpeningOf opens a process-trace guard event (with its action, prior rolling root and prior spend) as the step class it falls in, with the mandate's atoms and the member's allowlist path; stepWitnessFunctions serves its witnesses, each read once. A guard test refuses any non-test file that reaches midnight-prover's tests/ through any chain of resolved imports. Builds and proves nothing on a network itself.",
+      "kind": "toolkit",
+      "paths": [
+        "packages/midnight-prover/src/conduct/keyed-replay.ts",
+        "packages/midnight-prover/src/conduct/step-opening.ts",
+        "packages/midnight-prover/scripts/conduct/template.d.mts",
+        "packages/midnight-prover/tests/conduct/keyed-build.test.ts",
+        "packages/midnight-prover/tests/conduct/keyed-build-import.test.ts",
+        "packages/midnight-prover/tests/conduct-replay-exports.test.ts",
+        "packages/midnight-prover/tests/test-imports.test.ts"
+      ],
+      "consumes": ["conduct-circuits", "conduct-replay-endorser", "conduct-mandate", "process-trace"],
+      "status": "experimental"
+    },
+    {
       "id": "conduct-predicate-compiler",
       "name": "Conduct predicate compiler",
       "desc": "Root-bound mandate compiler emitting a golden-fixture-pinned 12-slot predicate ABI with uint64 action and prior-spend validation. Circuit proof generation and authentication of witness membership/spend are separate obligations.",
@@ -285,7 +302,8 @@
         "process-trace",
         "known-authors-document",
         "conduct-guard",
-        "conduct-circuits"
+        "conduct-circuits",
+        "conduct-replay-builders"
       ],
       "status": "experimental"
     },
