@@ -25,8 +25,9 @@ describe("the conduct-circuits registry entry", () => {
   });
 
   it("counts the step classes from classes.json and states what a step leaves assumed, refused and unclaimed", () => {
-    const { steps }: { steps: Record<string, unknown> } = JSON.parse(readFileSync(resolve(import.meta.dirname, "../../circuits/conduct/classes.json"), "utf8"));
+    const { steps, steps2 }: { steps: Record<string, unknown>; steps2: Record<string, unknown> } = JSON.parse(readFileSync(resolve(import.meta.dirname, "../../circuits/conduct/classes.json"), "utf8"));
     expect(entry!.desc).toContain(`st_* step circuits (${Object.keys(steps).length} classes)`);
+    expect(entry!.desc).toContain(`st2_* v2 step circuits (${Object.keys(steps2).length} classes, k=17)`);
     const missing = [
       "a stated prior spend", "verdicts 5 and 7 (non-membership) are refused, not accepted",
       "Prior spend, chain continuity, root authenticity and the K weld to a mandate opening are stated assumptions", "no cumulative or whole-run claim",

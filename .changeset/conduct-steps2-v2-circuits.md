@@ -1,0 +1,7 @@
+---
+"@fluxpointstudios/orynq-sdk-midnight-prover": minor
+---
+
+Conduct circuits gain a `steps2` unit: step circuits for `orynq.conduct.guard.v2` events, one class per verdict code that needs no non-membership (0, 1, 2, 3 and 4 for payments; 0, 1, 2 and 6 for egress). They open the event from `circuits/conduct/templates/guard-event-v2.json`, where every decimal has 20 digits and the asset and party are 64-hex digests, and recompute the v2 action digest from the event's own values. A step discloses only the rolling roots, the v2 atoms commitment K2 (over the domain-separated v2 asset digest), the verdict, the guard and trace sequences, and two salted state commitments. The window index, the window spend, the last action time and the last guard clock stay private: the step opens the state it reads, applies the replay's rules (no clock or window moves back, the spend restarts in a new window and grows only by an allowed payment, a sum past 2^64 is over the cap) and discloses the state it writes.
+
+`template.mjs` adds `TEMPLATE_V2`, `classifyV2`, `renderV2`, `stepClassV2`, `stepActionDigestV2`, `stateCommitmentV2`, `stepOpeningV2` and `emitSteps2`, and `expandKinds` takes an optional template. `./conduct-replay` exports `stepOpeningV2Of`, which opens a traced v2 guard event under the state its run held. `compile-conduct.mjs` builds and pins the new unit, every class at k = 17, and `measure.mjs` keys, proves and natively verifies it. v1 circuits, pins and statements are unchanged.

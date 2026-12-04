@@ -13,7 +13,7 @@ describe("the ./conduct-replay entry", () => {
   it("exposes the endorser, the keyed build check and the replay's deploy, call and step builders, and nothing else", () => {
     expect(Object.keys(conductReplay).sort()).toEqual([
       "checkKeyedBuild", "endorseReplayCheckpoint", "genesisCheckpoint", "keyedBuild", "loadKeyedReplay", "replayCall", "replayCursor",
-      "replayDeploy", "replayDeployState", "replayLedger", "stepOpeningOf", "stepWitnessFunctions",
+      "replayDeploy", "replayDeployState", "replayLedger", "stepOpeningOf", "stepOpeningV2Of", "stepWitnessFunctions",
     ]);
     for (const value of Object.values(conductReplay)) expect(typeof value).toBe("function");
   });

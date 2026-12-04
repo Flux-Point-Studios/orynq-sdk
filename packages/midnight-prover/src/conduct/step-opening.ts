@@ -1,9 +1,12 @@
 // The step opening of a traced guard event: the class its bytes fall in, and the witnesses and statement a step
-// circuit of that class (and the replay contract built from those classes) takes for it.
+// circuit of that class (and the replay contract built from those classes) takes for it; for a v2 event, also the
+// state the step advances to.
 import { createHash } from "node:crypto";
-import type { GuardAction, MandateV1 } from "@fluxpointstudios/orynq-sdk-conduct";
+import { assetDigestHex, type GuardAction, type MandateV1 } from "@fluxpointstudios/orynq-sdk-conduct";
 import type { TraceEvent } from "@fluxpointstudios/orynq-sdk-process-trace";
-import { allowlistPath, CLASSES, classify, eventSegments, stepClass, stepOpening } from "../../scripts/conduct/template.mjs";
+import {
+  allowlistPath, CLASSES, classify, classifyV2, eventSegments, stepClass, stepClassV2, stepOpening, stepOpeningV2,
+} from "../../scripts/conduct/template.mjs";
 
 export interface PathStep { readonly active: boolean; readonly sibRight: boolean; readonly sib: Uint8Array }
 export interface MandateAtoms {
@@ -19,7 +22,20 @@ export interface StepContext {
   readonly commitment?: Uint8Array;
   readonly window?: WindowSplit;
 }
-export type StepWitness = Uint8Array | MandateAtoms | WindowSplit | readonly PathStep[];
+/** The state a v2 step opens and advances: the run's salt and the counters it hides. */
+export interface StepStateV2 {
+  readonly salt: Uint8Array; readonly windowIndex: bigint; readonly spent: bigint; readonly lastTimestamp: bigint; readonly lastGuardClock: bigint;
+}
+/** What a v2 step proof takes beside the event bytes: the mandate atoms K2 commits, the membership path and the opened state. */
+export interface StepContextV2 {
+  readonly atoms: MandateAtoms;
+  readonly path?: readonly PathStep[];
+  readonly state: StepStateV2;
+  readonly commitment?: Uint8Array;
+  readonly window?: WindowSplit;
+}
+export interface PartyLeaf { readonly digest: Uint8Array }
+export type StepWitness = Uint8Array | MandateAtoms | WindowSplit | StepStateV2 | PartyLeaf | readonly PathStep[];
 export interface StepOpening {
   readonly circuit: string;
   readonly kind: string;
@@ -28,6 +44,18 @@ export interface StepOpening {
   readonly context: StepContext;
   readonly witnesses: Readonly<Record<string, StepWitness>>;
   readonly statement: Readonly<Record<string, Uint8Array | bigint>>;
+}
+
+/** A v2 step opening: as a v1 one, with the opened state in its context and the state the step advances to. */
+export interface StepOpeningV2 {
+  readonly circuit: string;
+  readonly kind: string;
+  readonly segments: Readonly<Record<string, Uint8Array>>;
+  readonly prevRollHex: string;
+  readonly context: StepContextV2;
+  readonly witnesses: Readonly<Record<string, StepWitness>>;
+  readonly statement: Readonly<Record<string, Uint8Array | bigint>>;
+  readonly next: StepStateV2;
 }
 
 /** A mandate and the allowlists its roots commit, which a step's membership path is walked in. */
@@ -56,9 +84,11 @@ export function atomsOf(m: MandateV1): MandateAtoms {
   };
 }
 
-/** The member whose path a step class walks, and the list its root commits; undefined where the class reads no path. */
-function membership(circuit: string, action: GuardAction, world: StepWorld): { members: readonly string[]; member: string; depth: number } | undefined {
-  const { depth } = CLASSES.steps[circuit] as { depth?: number };
+/** The atoms of a mandate that K2 commits and a v2 step reads: the asset as its domain-separated v2 digest. */
+export const atomsV2Of = (m: MandateV1): MandateAtoms => ({ ...atomsOf(m), assetDigest: new Uint8Array(Buffer.from(assetDigestHex(m.spendCap.asset), "hex")) });
+
+/** The member whose path a step class of `depth` walks, and the list its root commits; undefined where the class reads no path. */
+function membership(depth: number | undefined, action: GuardAction, world: StepWorld): { members: readonly string[]; member: string; depth: number } | undefined {
   if (depth === undefined) return undefined;
   return action.kind === "payment"
     ? { members: world.counterparties, member: action.counterparty, depth }
@@ -73,12 +103,28 @@ export function stepOpeningOf(step: TracedAction, world: StepWorld): StepOpening
   const classified = classify(step.event);
   const circuit = stepClass(classified);
   const segments = eventSegments(classified);
-  const walk = membership(circuit, step.action, world);
+  const walk = membership((CLASSES.steps[circuit] as { depth?: number }).depth, step.action, world);
   const context: StepContext = {
     atoms: atomsOf(world.mandate), priorSpent: step.priorSpent,
     ...(walk === undefined ? {} : { path: allowlistPath(walk.members, walk.member, walk.depth).path }),
   };
   return { circuit, kind: classified.kind, segments, prevRollHex: step.rollBefore, context, ...stepOpening(circuit, segments, step.rollBefore, context) };
+}
+
+/**
+ * The v2 step opening of a traced v2 guard event under the state its run held before it: its class by `classifyV2` and
+ * `stepClassV2`, the v2 atoms of the world's mandate and the member's path in the world's list. A denial 5 or 7 has no
+ * class and is refused.
+ */
+export function stepOpeningV2Of(step: Omit<TracedAction, "priorSpent">, world: StepWorld, state: StepStateV2): StepOpeningV2 {
+  const classified = classifyV2(step.event);
+  const circuit = stepClassV2(classified);
+  const segments = eventSegments(classified);
+  const walk = membership((CLASSES.steps2[circuit] as { depth?: number }).depth, step.action, world);
+  const context: StepContextV2 = {
+    atoms: atomsV2Of(world.mandate), state, ...(walk === undefined ? {} : { path: allowlistPath(walk.members, walk.member, walk.depth).path }),
+  };
+  return { circuit, kind: classified.kind, segments, prevRollHex: step.rollBefore, context, ...stepOpeningV2(circuit, segments, step.rollBefore, context) };
 }
 
 /** The witness names a contract asked for and those a run read, recorded by {@link stepWitnessFunctions}. */

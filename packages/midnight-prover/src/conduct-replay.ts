@@ -19,8 +19,8 @@ export {
   checkKeyedBuild, keyedBuild, loadKeyedReplay, replayCall, replayDeploy, replayLedger, type KeyedReplay, type KeyedReplayContract,
 } from "./conduct/keyed-replay.js";
 export {
-  stepOpeningOf, stepWitnessFunctions, type MandateAtoms, type PathStep, type StepContext, type StepOpening, type StepWitness, type StepWorld,
-  type TracedAction, type WindowSplit, type WitnessRecord,
+  stepOpeningOf, stepOpeningV2Of, stepWitnessFunctions, type MandateAtoms, type PartyLeaf, type PathStep, type StepContext, type StepContextV2,
+  type StepOpening, type StepOpeningV2, type StepStateV2, type StepWitness, type StepWorld, type TracedAction, type WindowSplit, type WitnessRecord,
 } from "./conduct/step-opening.js";
 
 /**

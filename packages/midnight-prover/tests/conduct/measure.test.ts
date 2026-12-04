@@ -97,6 +97,17 @@ socket.on("connect", () => socket.destroy());
     expect(existsSync(out("steps"))).toBe(false);
   });
 
+  it("a dry run of the v2 step circuits, every one at k=17, names what it would measure and starts nothing", () => {
+    const steps2 = Object.keys(pins.units.steps2!.circuits);
+    expect(steps2).toEqual(["st2_ea", "st2_ed1", "st2_ed2", "st2_ed6", "st2_pa", "st2_pd1", "st2_pd2", "st2_pd3", "st2_pd4"]);
+    const run = measure(["--dry-run", "--circuits", steps2.join(","), "--out", out("steps2")], { MIDNIGHT_PP: more });
+    expect(run.stderr).toBe("");
+    expect(run.status).toBe(0);
+    expect((JSON.parse(run.stdout) as { circuits: unknown[] }).circuits).toEqual(steps2.map(id => ({ id, unit: "steps2", k: 17, params: "bls_midnight_2p17" })));
+    expect(run.activity).toEqual([]);
+    expect(existsSync(out("steps2"))).toBe(false);
+  });
+
   it("refuses a k above 17 even where a parameter file of that size is present: keys and proofs above k=17 are out of scope", () => {
     expect(pins.units.steps!.circuits.st_pa_max_d8!.k).toBe(18);
     for (const circuits of ["st_pa_max_d8", "st_pa,st_pa_max_d8"]) {

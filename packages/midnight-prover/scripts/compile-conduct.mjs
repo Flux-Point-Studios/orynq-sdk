@@ -1,5 +1,5 @@
 // Compiles the conduct circuits into the gitignored conduct-managed/ and pins their deterministic outputs.
-//   node scripts/compile-conduct.mjs --write|--check [--units predicate,openings,steps,replay,mutants,reference]
+//   node scripts/compile-conduct.mjs --write|--check [--units predicate,openings,steps,steps2,replay,mutants,reference]
 //   node scripts/compile-conduct.mjs --write|--check --units bench[:group][,bench:group...]
 // Build-order rule: node builtins and scripts/conduct only, so the script runs from the files the npm package ships,
 // with no workspace build. The bench groups are opt-in: they read bench/conduct, which the package does not ship, and
@@ -11,25 +11,26 @@ import { availableParallelism, tmpdir } from "node:os";
 import { dirname, join, relative, resolve } from "node:path";
 import { isDeepStrictEqual, promisify } from "node:util";
 import { fileURLToPath } from "node:url";
-import { emitOpenings, emitReplayV1, emitSteps } from "./conduct/template.mjs";
+import { emitOpenings, emitReplayV1, emitSteps, emitSteps2 } from "./conduct/template.mjs";
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const circuits = join(root, "circuits/conduct");
 const reference = join(circuits, "reference");
 const managed = join(root, "conduct-managed");
 const pinsFile = join(circuits, "pins.json");
-const UNITS = ["predicate", "openings", "steps", "replay", "mutants", "reference"];
+const UNITS = ["predicate", "openings", "steps", "steps2", "replay", "mutants", "reference"];
 // The sources each compiled unit is built from, its entry first.
 const UNIT_SOURCES = {
   predicate: ["predicate.compact", "verdict_core.compact"],
   openings: ["openings.generated.compact", "gadgets.compact"],
   steps: ["steps.generated.compact", "gadgets.compact", "verdict_core.compact"],
+  steps2: ["steps2.generated.compact", "gadgets.compact", "verdict_core.compact"],
   replay: ["replay.compact", "gadgets.compact", "verdict_core.compact", "state.compact"],
 };
 // The replay's generated files a keyed build of it must reproduce byte for byte.
 const REPLAY_FILES = ["compiler/contract-info.json", "contract/index.js"];
 // The generated entry of each unit that has one.
-const GENERATED = { openings: emitOpenings, steps: emitSteps };
+const GENERATED = { openings: emitOpenings, steps: emitSteps, steps2: emitSteps2 };
 // A unit source's text. The replay entry is generated at build time and not committed, and the replay's state is the
 // on-chain contract's.
 const sourceText = name => (name === "replay.compact" ? emitReplayV1() : readFile(name === "state.compact" ? join(root, "onchain/conduct-v1/state.compact") : join(circuits, name), "utf8"));
@@ -223,6 +224,7 @@ const build = {
   predicate: () => pinnedUnit("predicate"),
   openings: () => pinnedUnit("openings"),
   steps: () => pinnedUnit("steps"),
+  steps2: () => pinnedUnit("steps2"),
   async replay() {
     const out = join(managed, "replay");
     await rm(out, { recursive: true, force: true });

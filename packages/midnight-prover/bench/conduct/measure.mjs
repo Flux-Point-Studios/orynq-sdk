@@ -123,7 +123,7 @@ const differing = [...new Set(plan.map(({ k }) => k))].filter(k => sha256(readFi
 if (differing.length > 0) refuse(`params ${differing.map(k => `2p${k}`).join(", ")} differ from the installer's pin`);
 
 const { emitBench, benchInput, mandateInput, oneCircuitSource, sampleEventInput, BENCH_INCLUDES } = await import(pathToFileURL(join(pkg, "scripts/conduct/bench.mjs")).href);
-const { allowlistPath, CLASSES, stepActionDigest, stepOpening, stepVerdict, valueSpecs } = await import(pathToFileURL(join(pkg, "scripts/conduct/template.mjs")).href);
+const { allowlistPath, CLASSES, stepActionDigest, stepActionDigestV2, stepOpening, stepOpeningV2, stepVerdict, valueSpecs } = await import(pathToFileURL(join(pkg, "scripts/conduct/template.mjs")).href);
 const runtime = await import("@midnight-ntwrk/compact-runtime");
 const ledger = await import("@midnightntwrk/ledger-v8");
 const { provingProvider } = await import("@midnightntwrk/zkir-v2");
@@ -216,6 +216,35 @@ async function stepInput(id) {
   return { witnesses, args: [statement], source: `synthetic in-class ${kind} event under the step mandate of tests/conduct, built by bench/conduct/measure.mjs` };
 }
 
+// The same event as a v2 step class's: 20-digit decimals, the asset as its v2 digest, the party as its allowlist leaf, and
+// the run's opened state, which holds the spend a denial 4 reads.
+async function step2Input(id) {
+  const { kind, depth } = CLASSES.steps2[id];
+  const verdict = stepVerdict(kind);
+  const payment = kind.startsWith("payment");
+  const { conduct, mandate, lists } = await stepWorld(verdict === 6);
+  const at = verdict === 1 ? 1n : verdict === 2 ? 8n : 3n;
+  const utf8 = value => Uint8Array.from(Buffer.from(value));
+  const dec20 = value => utf8(value.toString().padStart(20, "0"));
+  const text = {
+    amount: dec20(5n), asset: utf8(conduct.assetDigestHex(verdict === 3 ? "EUR" : "USD")), counterparty: utf8(Buffer.from(conduct.allowlistLeaf("acme")).toString("hex")),
+    destination: utf8(Buffer.from(conduct.allowlistLeaf("api1")).toString("hex")), ts: dec20(at), enforcedAt: dec20(at), mandateCommitment: utf8(conduct.mandateCommitmentHex(mandate)),
+    dataSeq: dec20(0n), id: utf8("550e8400-e29b-41d4-a716-446655440000"), traceSeq: utf8("2"), iso: utf8("2026-10-27T00:00:00.000Z"), vis: utf8("private"),
+  };
+  // A v2 kind has the value names of its v1 kind; only their widths differ.
+  const opened = Object.fromEntries([...valueSpecs(kind).keys()].filter(name => name !== "actionDigest").map(name => [name, text[name]]));
+  const segments = { ...opened, actionDigest: stepActionDigestV2(id, opened) };
+  const atoms = {
+    notBefore: mandate.validityWindow.notBefore, notAfter: mandate.validityWindow.notAfter, assetDigest: Uint8Array.from(Buffer.from(conduct.assetDigestHex(mandate.spendCap.asset), "hex")),
+    capAmount: mandate.spendCap.amount, windowSeconds: mandate.spendCap.windowSeconds, egressMode: mandate.egressPolicy.mode,
+    counterpartyRoot: mandate.counterpartyAllowlistRoot, egressRoot: mandate.egressPolicy.allowlistRoot,
+  };
+  const path = depth === undefined ? {} : { path: allowlistPath(payment ? lists.counterparties : lists.egress, payment ? "acme" : "api1", depth).path };
+  const state = { salt: Uint8Array.from(createHash("sha256").update("conduct bench salt").digest()), windowIndex: 0n, spent: verdict === 4 ? 5n : 0n, lastTimestamp: 0n, lastGuardClock: 0n };
+  const { witnesses, statement } = stepOpeningV2(id, segments, sha256(Buffer.from("conduct bench chain")), { atoms, ...path, state });
+  return { witnesses, args: [statement], source: `synthetic in-class ${kind} v2 event under the step mandate of tests/conduct, built by bench/conduct/measure.mjs` };
+}
+
 // The first known answer of the predicate ABI, an allowed payment, with the guard clock at the action's own time.
 function predicateInput() {
   const [vector] = readJson(join(repo, "packages/conduct/tests/fixtures/predicate-vectors.json")).cases;
@@ -230,6 +259,7 @@ async function inputOf(id) {
   const { unit, group } = pinned.get(id);
   if (unit === "predicate") return predicateInput();
   if (unit === "steps") return stepInput(id);
+  if (unit === "steps2") return step2Input(id);
   if (id === "m_step") {
     const { conduct, mandate } = await stepWorld();
     const input = mandateInput(conduct.encodeMandate(mandate));

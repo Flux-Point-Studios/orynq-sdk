@@ -5,7 +5,7 @@
 // Build-order rule: node builtins and template.mjs only.
 import { createHash } from "node:crypto";
 import {
-  allowlistPath, CLASSES, emitOpenings, emitSteps, eventOpening, mandateClass, mandateOpening, mandateSegments, stepActionDigest, valueSpecs,
+  allowlistPath, CLASSES, emitOpenings, emitSteps, emitSteps2, eventOpening, mandateClass, mandateOpening, mandateSegments, stepActionDigest, valueSpecs,
 } from "./template.mjs";
 
 /** The committed sources a bench group includes beside its generated file. */
@@ -45,15 +45,16 @@ const NOTE = "// Generated from bench/conduct/bench.json by scripts/compile-cond
 const generatedNote = /^\/\/ Generated[^\n]*\n/;
 const benchPreamble = text => preamble(text).replace(generatedNote, NOTE);
 
+const GENERATORS = { openings: emitOpenings, steps: emitSteps, steps2: emitSteps2 };
 /**
- * The source of a contract that holds one class of the openings or steps unit alone, written by the unit's own
+ * The source of a contract that holds one class of the openings, steps or steps2 unit alone, written by the unit's own
  * generator: its declarations and that class. A measurement run keys it and requires its ZKIR to equal the unit's.
- * @param {"openings" | "steps"} unit
+ * @param {"openings" | "steps" | "steps2"} unit
  * @param {string} id
  * @returns {string}
  */
 export function oneCircuitSource(unit, id) {
-  const text = unit === "openings" ? emitOpenings() : emitSteps();
+  const text = GENERATORS[unit]();
   return `${preamble(text)}${section(text, id)}`;
 }
 

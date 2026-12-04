@@ -1,0 +1,747 @@
+// Generated from templates/guard-event-v2.json and classes.json by scripts/compile-conduct.mjs --write.
+pragma language_version 0.23;
+import CompactStandardLibrary;
+include "gadgets";
+import ConductGadgets;
+include "verdict_core";
+import ConductVerdict prefix CV_;
+
+export struct ConductStep2 {
+  prevRollHex: Bytes<64>,
+  rollAfter: Bytes<32>,
+  atoms: Bytes<32>,
+  verdict: Uint<8>,
+  dataSeq: Uint<64>,
+  traceSeq: Uint<64>,
+  stateIn: Bytes<32>,
+  stateOut: Bytes<32>
+}
+export ledger conductStep2: ConductStep2;
+
+export struct MandateAtoms {
+  notBefore: Uint<64>,
+  notAfter: Uint<64>,
+  assetDigest: Bytes<32>,
+  capAmount: Uint<64>,
+  windowSeconds: Uint<64>,
+  egressMode: Uint<8>,
+  counterpartyRoot: Bytes<32>,
+  egressRoot: Bytes<32>
+}
+
+export struct WindowSplit {
+  q: Uint<64>,
+  r: Uint<64>,
+  rClock: Uint<64>
+}
+
+export struct StepState {
+  salt: Bytes<32>,
+  windowIndex: Uint<64>,
+  spent: Uint<64>,
+  lastTimestamp: Uint<64>,
+  lastGuardClock: Uint<64>
+}
+
+export struct PartyLeaf {
+  digest: Bytes<32>
+}
+
+// Twenty decimal digits, zero-padded; the cast to Uint<64> refuses 2^64 and above.
+circuit decPad20(ds: Vector<20, Uint<8>>): Uint<64> {
+  for (const c of ds) {
+    assert(c >= 48 && c <= 57, "decimal digit");
+  }
+  return fold((acc, c) => acc * 10 + (c as Field) - 48, 0 as Field, ds) as Uint<64>;
+}
+
+circuit stateOf(salt: Bytes<32>, windowIndex: Uint<64>, spent: Uint<64>, lastTimestamp: Uint<64>, lastGuardClock: Uint<64>): Bytes<32> {
+  return persistentHash<[Bytes<32>, Bytes<32>, Uint<64>, Uint<64>, Uint<64>, Uint<64>]>([pad(32, "orynq:conduct:state:v2"), salt, windowIndex, spent, lastTimestamp, lastGuardClock]);
+}
+
+witness st2_pa_amount(): Vector<20, Uint<8>>;
+witness st2_pa_asset(): Vector<64, Uint<8>>;
+witness st2_pa_counterparty(): Vector<64, Uint<8>>;
+witness st2_pa_ts(): Vector<20, Uint<8>>;
+witness st2_pa_actionDigest(): Vector<64, Uint<8>>;
+witness st2_pa_enforcedAt(): Vector<20, Uint<8>>;
+witness st2_pa_mandateCommitment(): Vector<64, Uint<8>>;
+witness st2_pa_dataSeq(): Vector<20, Uint<8>>;
+witness st2_pa_id(): Vector<36, Uint<8>>;
+witness st2_pa_traceSeq(): Vector<1, Uint<8>>;
+witness st2_pa_iso(): Vector<24, Uint<8>>;
+witness st2_pa_vis(): Vector<7, Uint<8>>;
+witness st2_pa_eventHex(): Vector<64, Uint<8>>;
+witness st2_pa_eventBytes(): Vector<32, Uint<8>>;
+witness st2_pa_assetBytes(): Vector<32, Uint<8>>;
+witness st2_pa_partyBytes(): Vector<32, Uint<8>>;
+witness st2_pa_actionBytes(): Vector<32, Uint<8>>;
+witness st2_pa_commitment(): Vector<32, Uint<8>>;
+witness st2_pa_leaf(): PartyLeaf;
+witness st2_pa_atoms(): MandateAtoms;
+witness st2_pa_window(): WindowSplit;
+witness st2_pa_path(): Vector<2, PathStep>;
+witness st2_pa_state(): StepState;
+
+export circuit st2_pa(s: ConductStep2): [] {
+  const amount = st2_pa_amount();
+  const asset = st2_pa_asset();
+  const counterparty = st2_pa_counterparty();
+  const ts = st2_pa_ts();
+  const actionDigest = st2_pa_actionDigest();
+  const enforcedAt = st2_pa_enforcedAt();
+  const mandateCommitment = st2_pa_mandateCommitment();
+  const dataSeq = st2_pa_dataSeq();
+  const id = st2_pa_id();
+  const traceSeq = st2_pa_traceSeq();
+  const iso = st2_pa_iso();
+  const vis = st2_pa_vis();
+  const eventHash = persistentHash<[Bytes<48>, Vector<20, Uint<8>>, Bytes<11>, Vector<64, Uint<8>>, Bytes<18>, Vector<64, Uint<8>>, Bytes<32>, Vector<20, Uint<8>>, Bytes<19>, Vector<64, Uint<8>>, Bytes<39>, Vector<20, Uint<8>>, Bytes<23>, Vector<64, Uint<8>>, Bytes<9>, Vector<20, Uint<8>>, Bytes<15>, Vector<20, Uint<8>>, Bytes<85>, Vector<36, Uint<8>>, Bytes<24>, Vector<1, Uint<8>>, Bytes<14>, Vector<24, Uint<8>>, Bytes<16>, Vector<7, Uint<8>>, Bytes<2>]>(["poi-trace:event:v1|{\"data\":{\"action\":{\"amount\":\"", amount, "\",\"asset\":\"", asset, "\",\"counterparty\":\"", counterparty, "\",\"kind\":\"payment\",\"timestamp\":\"", ts, "\"},\"actionDigest\":\"", actionDigest, "\",\"actionKind\":\"payment\",\"enforcedAt\":\"", enforcedAt, "\",\"mandateCommitment\":\"", mandateCommitment, "\",\"seq\":\"", dataSeq, "\",\"timestamp\":\"", ts, "\",\"type\":\"orynq.conduct.guard.action.v2\"},\"eventType\":\"orynq.conduct.guard.v2\",\"id\":\"", id, "\",\"kind\":\"custom\",\"seq\":", traceSeq, ",\"timestamp\":\"", iso, "\",\"visibility\":\"", vis, "\"}"]);
+  const eventHex = st2_pa_eventHex();
+  const eventBytes = st2_pa_eventBytes();
+  hexOfBytes(eventHex, eventBytes);
+  assert(persistentHash<[Vector<32, Uint<8>>]>([eventBytes]) == persistentHash<[Bytes<32>]>([eventHash]), "event hash link");
+  assert(persistentHash<[Bytes<18>, Bytes<64>, Bytes<1>, Vector<64, Uint<8>>]>(["poi-trace:roll:v1|", s.prevRollHex, "|", eventHex]) == s.rollAfter, "rolling root mismatch");
+  const amountValue = decPad20(amount);
+  assert(amountValue != 0, "decimal nonzero");
+  const tsValue = decPad20(ts);
+  const enforcedAtValue = decPad20(enforcedAt);
+  assert(decPad20(dataSeq) == s.dataSeq, "dataSeq opening");
+  assert(dec53<1>(traceSeq) == s.traceSeq, "traceSeq opening");
+  uuid(id);
+  iso8601(iso);
+  vis7(vis);
+  const assetBytes = st2_pa_assetBytes();
+  hexOfBytes(asset, assetBytes);
+  const partyBytes = st2_pa_partyBytes();
+  hexOfBytes(counterparty, partyBytes);
+  const actionBytes = st2_pa_actionBytes();
+  hexOfBytes(actionDigest, actionBytes);
+  assert(persistentHash<[Vector<32, Uint<8>>]>([actionBytes]) == persistentHash<[Bytes<32>]>([persistentHash<[Bytes<32>, Uint<8>, Vector<32, Uint<8>>, Uint<64>, Vector<32, Uint<8>>, Uint<64>]>([pad(32, "orynq:conduct:guard:action:v2"), 0, assetBytes, amountValue, partyBytes, tsValue])]), "action digest link");
+  const commitment = st2_pa_commitment();
+  hexOfBytes(mandateCommitment, commitment);
+  const atoms = st2_pa_atoms();
+  assert(persistentHash<[Bytes<32>, Vector<32, Uint<8>>, Uint<64>, Uint<64>, Bytes<32>, Uint<64>, Uint<64>, Uint<8>, Bytes<32>, Bytes<32>]>([pad(32, "orynq:conduct:mandate-atoms:v2"), commitment, atoms.notBefore, atoms.notAfter, atoms.assetDigest, atoms.capAmount, atoms.windowSeconds, atoms.egressMode, atoms.counterpartyRoot, atoms.egressRoot]) == s.atoms, "mandate atoms mismatch");
+  const window = st2_pa_window();
+  windowOf(tsValue, enforcedAtValue, atoms.windowSeconds, window.q, window.r, window.rClock);
+  const assetOk = persistentHash<[Vector<32, Uint<8>>]>([assetBytes]) == persistentHash<[Bytes<32>]>([atoms.assetDigest]);
+  const leaf = st2_pa_leaf();
+  assert(persistentHash<[Vector<32, Uint<8>>]>([partyBytes]) == persistentHash<[Bytes<32>]>([leaf.digest]), "party leaf link");
+  const path = st2_pa_path();
+  const memberOk = allowlistRoot<2>(leaf.digest, path) == atoms.counterpartyRoot;
+  const state = st2_pa_state();
+  assert(stateOf(state.salt, state.windowIndex, state.spent, state.lastTimestamp, state.lastGuardClock) == s.stateIn, "state opening");
+  assert(tsValue >= state.lastTimestamp && enforcedAtValue >= state.lastGuardClock, "clock moved backwards");
+  assert(window.q >= state.windowIndex, "window moved backwards");
+  const priorSpent: Uint<64> = window.q == state.windowIndex ? state.spent : 0;
+  const verdict = CV_decide(enforcedAtValue, atoms.notBefore, atoms.notAfter, atoms.capAmount, atoms.egressMode, 0, tsValue, amountValue, assetOk, memberOk, priorSpent, false);
+  assert(verdict != 5 && verdict != 7, "non-membership not provable");
+  assert(verdict == s.verdict, "verdict mismatch");
+  assert(verdict == 0, "recorded decision");
+  assert(stateOf(state.salt, window.q, (priorSpent + amountValue) as Uint<64>, tsValue, enforcedAtValue) == s.stateOut, "state advance");
+  conductStep2 = disclose(s);
+}
+
+witness st2_pd1_amount(): Vector<20, Uint<8>>;
+witness st2_pd1_asset(): Vector<64, Uint<8>>;
+witness st2_pd1_counterparty(): Vector<64, Uint<8>>;
+witness st2_pd1_ts(): Vector<20, Uint<8>>;
+witness st2_pd1_actionDigest(): Vector<64, Uint<8>>;
+witness st2_pd1_enforcedAt(): Vector<20, Uint<8>>;
+witness st2_pd1_mandateCommitment(): Vector<64, Uint<8>>;
+witness st2_pd1_dataSeq(): Vector<20, Uint<8>>;
+witness st2_pd1_id(): Vector<36, Uint<8>>;
+witness st2_pd1_traceSeq(): Vector<1, Uint<8>>;
+witness st2_pd1_iso(): Vector<24, Uint<8>>;
+witness st2_pd1_vis(): Vector<7, Uint<8>>;
+witness st2_pd1_eventHex(): Vector<64, Uint<8>>;
+witness st2_pd1_eventBytes(): Vector<32, Uint<8>>;
+witness st2_pd1_assetBytes(): Vector<32, Uint<8>>;
+witness st2_pd1_partyBytes(): Vector<32, Uint<8>>;
+witness st2_pd1_actionBytes(): Vector<32, Uint<8>>;
+witness st2_pd1_commitment(): Vector<32, Uint<8>>;
+witness st2_pd1_atoms(): MandateAtoms;
+witness st2_pd1_window(): WindowSplit;
+witness st2_pd1_state(): StepState;
+
+export circuit st2_pd1(s: ConductStep2): [] {
+  const amount = st2_pd1_amount();
+  const asset = st2_pd1_asset();
+  const counterparty = st2_pd1_counterparty();
+  const ts = st2_pd1_ts();
+  const actionDigest = st2_pd1_actionDigest();
+  const enforcedAt = st2_pd1_enforcedAt();
+  const mandateCommitment = st2_pd1_mandateCommitment();
+  const dataSeq = st2_pd1_dataSeq();
+  const id = st2_pd1_id();
+  const traceSeq = st2_pd1_traceSeq();
+  const iso = st2_pd1_iso();
+  const vis = st2_pd1_vis();
+  const eventHash = persistentHash<[Bytes<48>, Vector<20, Uint<8>>, Bytes<11>, Vector<64, Uint<8>>, Bytes<18>, Vector<64, Uint<8>>, Bytes<32>, Vector<20, Uint<8>>, Bytes<19>, Vector<64, Uint<8>>, Bytes<39>, Vector<20, Uint<8>>, Bytes<23>, Vector<64, Uint<8>>, Bytes<87>, Vector<20, Uint<8>>, Bytes<15>, Vector<20, Uint<8>>, Bytes<85>, Vector<36, Uint<8>>, Bytes<24>, Vector<1, Uint<8>>, Bytes<14>, Vector<24, Uint<8>>, Bytes<16>, Vector<7, Uint<8>>, Bytes<2>]>(["poi-trace:event:v1|{\"data\":{\"action\":{\"amount\":\"", amount, "\",\"asset\":\"", asset, "\",\"counterparty\":\"", counterparty, "\",\"kind\":\"payment\",\"timestamp\":\"", ts, "\"},\"actionDigest\":\"", actionDigest, "\",\"actionKind\":\"payment\",\"enforcedAt\":\"", enforcedAt, "\",\"mandateCommitment\":\"", mandateCommitment, "\",\"reason\":\"MANDATE_NOT_YET_VALID\",\"rule\":\"timestamp precedes mandate validity\",\"seq\":\"", dataSeq, "\",\"timestamp\":\"", ts, "\",\"type\":\"orynq.conduct.guard.denial.v2\"},\"eventType\":\"orynq.conduct.guard.v2\",\"id\":\"", id, "\",\"kind\":\"custom\",\"seq\":", traceSeq, ",\"timestamp\":\"", iso, "\",\"visibility\":\"", vis, "\"}"]);
+  const eventHex = st2_pd1_eventHex();
+  const eventBytes = st2_pd1_eventBytes();
+  hexOfBytes(eventHex, eventBytes);
+  assert(persistentHash<[Vector<32, Uint<8>>]>([eventBytes]) == persistentHash<[Bytes<32>]>([eventHash]), "event hash link");
+  assert(persistentHash<[Bytes<18>, Bytes<64>, Bytes<1>, Vector<64, Uint<8>>]>(["poi-trace:roll:v1|", s.prevRollHex, "|", eventHex]) == s.rollAfter, "rolling root mismatch");
+  const amountValue = decPad20(amount);
+  assert(amountValue != 0, "decimal nonzero");
+  const tsValue = decPad20(ts);
+  const enforcedAtValue = decPad20(enforcedAt);
+  assert(decPad20(dataSeq) == s.dataSeq, "dataSeq opening");
+  assert(dec53<1>(traceSeq) == s.traceSeq, "traceSeq opening");
+  uuid(id);
+  iso8601(iso);
+  vis7(vis);
+  const assetBytes = st2_pd1_assetBytes();
+  hexOfBytes(asset, assetBytes);
+  const partyBytes = st2_pd1_partyBytes();
+  hexOfBytes(counterparty, partyBytes);
+  const actionBytes = st2_pd1_actionBytes();
+  hexOfBytes(actionDigest, actionBytes);
+  assert(persistentHash<[Vector<32, Uint<8>>]>([actionBytes]) == persistentHash<[Bytes<32>]>([persistentHash<[Bytes<32>, Uint<8>, Vector<32, Uint<8>>, Uint<64>, Vector<32, Uint<8>>, Uint<64>]>([pad(32, "orynq:conduct:guard:action:v2"), 0, assetBytes, amountValue, partyBytes, tsValue])]), "action digest link");
+  const commitment = st2_pd1_commitment();
+  hexOfBytes(mandateCommitment, commitment);
+  const atoms = st2_pd1_atoms();
+  assert(persistentHash<[Bytes<32>, Vector<32, Uint<8>>, Uint<64>, Uint<64>, Bytes<32>, Uint<64>, Uint<64>, Uint<8>, Bytes<32>, Bytes<32>]>([pad(32, "orynq:conduct:mandate-atoms:v2"), commitment, atoms.notBefore, atoms.notAfter, atoms.assetDigest, atoms.capAmount, atoms.windowSeconds, atoms.egressMode, atoms.counterpartyRoot, atoms.egressRoot]) == s.atoms, "mandate atoms mismatch");
+  const window = st2_pd1_window();
+  windowOf(tsValue, enforcedAtValue, atoms.windowSeconds, window.q, window.r, window.rClock);
+  const assetOk = persistentHash<[Vector<32, Uint<8>>]>([assetBytes]) == persistentHash<[Bytes<32>]>([atoms.assetDigest]);
+  const state = st2_pd1_state();
+  assert(stateOf(state.salt, state.windowIndex, state.spent, state.lastTimestamp, state.lastGuardClock) == s.stateIn, "state opening");
+  assert(tsValue >= state.lastTimestamp && enforcedAtValue >= state.lastGuardClock, "clock moved backwards");
+  assert(window.q >= state.windowIndex, "window moved backwards");
+  const priorSpent: Uint<64> = window.q == state.windowIndex ? state.spent : 0;
+  const verdict = CV_decide(enforcedAtValue, atoms.notBefore, atoms.notAfter, atoms.capAmount, atoms.egressMode, 0, tsValue, amountValue, assetOk, false, priorSpent, false);
+  assert(verdict != 5 && verdict != 7, "non-membership not provable");
+  assert(verdict == s.verdict, "verdict mismatch");
+  assert(verdict == 1, "recorded decision");
+  assert(stateOf(state.salt, window.q, priorSpent, tsValue, enforcedAtValue) == s.stateOut, "state advance");
+  conductStep2 = disclose(s);
+}
+
+witness st2_pd2_amount(): Vector<20, Uint<8>>;
+witness st2_pd2_asset(): Vector<64, Uint<8>>;
+witness st2_pd2_counterparty(): Vector<64, Uint<8>>;
+witness st2_pd2_ts(): Vector<20, Uint<8>>;
+witness st2_pd2_actionDigest(): Vector<64, Uint<8>>;
+witness st2_pd2_enforcedAt(): Vector<20, Uint<8>>;
+witness st2_pd2_mandateCommitment(): Vector<64, Uint<8>>;
+witness st2_pd2_dataSeq(): Vector<20, Uint<8>>;
+witness st2_pd2_id(): Vector<36, Uint<8>>;
+witness st2_pd2_traceSeq(): Vector<1, Uint<8>>;
+witness st2_pd2_iso(): Vector<24, Uint<8>>;
+witness st2_pd2_vis(): Vector<7, Uint<8>>;
+witness st2_pd2_eventHex(): Vector<64, Uint<8>>;
+witness st2_pd2_eventBytes(): Vector<32, Uint<8>>;
+witness st2_pd2_assetBytes(): Vector<32, Uint<8>>;
+witness st2_pd2_partyBytes(): Vector<32, Uint<8>>;
+witness st2_pd2_actionBytes(): Vector<32, Uint<8>>;
+witness st2_pd2_commitment(): Vector<32, Uint<8>>;
+witness st2_pd2_atoms(): MandateAtoms;
+witness st2_pd2_window(): WindowSplit;
+witness st2_pd2_state(): StepState;
+
+export circuit st2_pd2(s: ConductStep2): [] {
+  const amount = st2_pd2_amount();
+  const asset = st2_pd2_asset();
+  const counterparty = st2_pd2_counterparty();
+  const ts = st2_pd2_ts();
+  const actionDigest = st2_pd2_actionDigest();
+  const enforcedAt = st2_pd2_enforcedAt();
+  const mandateCommitment = st2_pd2_mandateCommitment();
+  const dataSeq = st2_pd2_dataSeq();
+  const id = st2_pd2_id();
+  const traceSeq = st2_pd2_traceSeq();
+  const iso = st2_pd2_iso();
+  const vis = st2_pd2_vis();
+  const eventHash = persistentHash<[Bytes<48>, Vector<20, Uint<8>>, Bytes<11>, Vector<64, Uint<8>>, Bytes<18>, Vector<64, Uint<8>>, Bytes<32>, Vector<20, Uint<8>>, Bytes<19>, Vector<64, Uint<8>>, Bytes<39>, Vector<20, Uint<8>>, Bytes<23>, Vector<64, Uint<8>>, Bytes<89>, Vector<20, Uint<8>>, Bytes<15>, Vector<20, Uint<8>>, Bytes<85>, Vector<36, Uint<8>>, Bytes<24>, Vector<1, Uint<8>>, Bytes<14>, Vector<24, Uint<8>>, Bytes<16>, Vector<7, Uint<8>>, Bytes<2>]>(["poi-trace:event:v1|{\"data\":{\"action\":{\"amount\":\"", amount, "\",\"asset\":\"", asset, "\",\"counterparty\":\"", counterparty, "\",\"kind\":\"payment\",\"timestamp\":\"", ts, "\"},\"actionDigest\":\"", actionDigest, "\",\"actionKind\":\"payment\",\"enforcedAt\":\"", enforcedAt, "\",\"mandateCommitment\":\"", mandateCommitment, "\",\"reason\":\"MANDATE_EXPIRED\",\"rule\":\"timestamp reaches or exceeds mandate expiry\",\"seq\":\"", dataSeq, "\",\"timestamp\":\"", ts, "\",\"type\":\"orynq.conduct.guard.denial.v2\"},\"eventType\":\"orynq.conduct.guard.v2\",\"id\":\"", id, "\",\"kind\":\"custom\",\"seq\":", traceSeq, ",\"timestamp\":\"", iso, "\",\"visibility\":\"", vis, "\"}"]);
+  const eventHex = st2_pd2_eventHex();
+  const eventBytes = st2_pd2_eventBytes();
+  hexOfBytes(eventHex, eventBytes);
+  assert(persistentHash<[Vector<32, Uint<8>>]>([eventBytes]) == persistentHash<[Bytes<32>]>([eventHash]), "event hash link");
+  assert(persistentHash<[Bytes<18>, Bytes<64>, Bytes<1>, Vector<64, Uint<8>>]>(["poi-trace:roll:v1|", s.prevRollHex, "|", eventHex]) == s.rollAfter, "rolling root mismatch");
+  const amountValue = decPad20(amount);
+  assert(amountValue != 0, "decimal nonzero");
+  const tsValue = decPad20(ts);
+  const enforcedAtValue = decPad20(enforcedAt);
+  assert(decPad20(dataSeq) == s.dataSeq, "dataSeq opening");
+  assert(dec53<1>(traceSeq) == s.traceSeq, "traceSeq opening");
+  uuid(id);
+  iso8601(iso);
+  vis7(vis);
+  const assetBytes = st2_pd2_assetBytes();
+  hexOfBytes(asset, assetBytes);
+  const partyBytes = st2_pd2_partyBytes();
+  hexOfBytes(counterparty, partyBytes);
+  const actionBytes = st2_pd2_actionBytes();
+  hexOfBytes(actionDigest, actionBytes);
+  assert(persistentHash<[Vector<32, Uint<8>>]>([actionBytes]) == persistentHash<[Bytes<32>]>([persistentHash<[Bytes<32>, Uint<8>, Vector<32, Uint<8>>, Uint<64>, Vector<32, Uint<8>>, Uint<64>]>([pad(32, "orynq:conduct:guard:action:v2"), 0, assetBytes, amountValue, partyBytes, tsValue])]), "action digest link");
+  const commitment = st2_pd2_commitment();
+  hexOfBytes(mandateCommitment, commitment);
+  const atoms = st2_pd2_atoms();
+  assert(persistentHash<[Bytes<32>, Vector<32, Uint<8>>, Uint<64>, Uint<64>, Bytes<32>, Uint<64>, Uint<64>, Uint<8>, Bytes<32>, Bytes<32>]>([pad(32, "orynq:conduct:mandate-atoms:v2"), commitment, atoms.notBefore, atoms.notAfter, atoms.assetDigest, atoms.capAmount, atoms.windowSeconds, atoms.egressMode, atoms.counterpartyRoot, atoms.egressRoot]) == s.atoms, "mandate atoms mismatch");
+  const window = st2_pd2_window();
+  windowOf(tsValue, enforcedAtValue, atoms.windowSeconds, window.q, window.r, window.rClock);
+  const assetOk = persistentHash<[Vector<32, Uint<8>>]>([assetBytes]) == persistentHash<[Bytes<32>]>([atoms.assetDigest]);
+  const state = st2_pd2_state();
+  assert(stateOf(state.salt, state.windowIndex, state.spent, state.lastTimestamp, state.lastGuardClock) == s.stateIn, "state opening");
+  assert(tsValue >= state.lastTimestamp && enforcedAtValue >= state.lastGuardClock, "clock moved backwards");
+  assert(window.q >= state.windowIndex, "window moved backwards");
+  const priorSpent: Uint<64> = window.q == state.windowIndex ? state.spent : 0;
+  const verdict = CV_decide(enforcedAtValue, atoms.notBefore, atoms.notAfter, atoms.capAmount, atoms.egressMode, 0, tsValue, amountValue, assetOk, false, priorSpent, false);
+  assert(verdict != 5 && verdict != 7, "non-membership not provable");
+  assert(verdict == s.verdict, "verdict mismatch");
+  assert(verdict == 2, "recorded decision");
+  assert(stateOf(state.salt, window.q, priorSpent, tsValue, enforcedAtValue) == s.stateOut, "state advance");
+  conductStep2 = disclose(s);
+}
+
+witness st2_pd3_amount(): Vector<20, Uint<8>>;
+witness st2_pd3_asset(): Vector<64, Uint<8>>;
+witness st2_pd3_counterparty(): Vector<64, Uint<8>>;
+witness st2_pd3_ts(): Vector<20, Uint<8>>;
+witness st2_pd3_actionDigest(): Vector<64, Uint<8>>;
+witness st2_pd3_enforcedAt(): Vector<20, Uint<8>>;
+witness st2_pd3_mandateCommitment(): Vector<64, Uint<8>>;
+witness st2_pd3_dataSeq(): Vector<20, Uint<8>>;
+witness st2_pd3_id(): Vector<36, Uint<8>>;
+witness st2_pd3_traceSeq(): Vector<1, Uint<8>>;
+witness st2_pd3_iso(): Vector<24, Uint<8>>;
+witness st2_pd3_vis(): Vector<7, Uint<8>>;
+witness st2_pd3_eventHex(): Vector<64, Uint<8>>;
+witness st2_pd3_eventBytes(): Vector<32, Uint<8>>;
+witness st2_pd3_assetBytes(): Vector<32, Uint<8>>;
+witness st2_pd3_partyBytes(): Vector<32, Uint<8>>;
+witness st2_pd3_actionBytes(): Vector<32, Uint<8>>;
+witness st2_pd3_commitment(): Vector<32, Uint<8>>;
+witness st2_pd3_atoms(): MandateAtoms;
+witness st2_pd3_window(): WindowSplit;
+witness st2_pd3_state(): StepState;
+
+export circuit st2_pd3(s: ConductStep2): [] {
+  const amount = st2_pd3_amount();
+  const asset = st2_pd3_asset();
+  const counterparty = st2_pd3_counterparty();
+  const ts = st2_pd3_ts();
+  const actionDigest = st2_pd3_actionDigest();
+  const enforcedAt = st2_pd3_enforcedAt();
+  const mandateCommitment = st2_pd3_mandateCommitment();
+  const dataSeq = st2_pd3_dataSeq();
+  const id = st2_pd3_id();
+  const traceSeq = st2_pd3_traceSeq();
+  const iso = st2_pd3_iso();
+  const vis = st2_pd3_vis();
+  const eventHash = persistentHash<[Bytes<48>, Vector<20, Uint<8>>, Bytes<11>, Vector<64, Uint<8>>, Bytes<18>, Vector<64, Uint<8>>, Bytes<32>, Vector<20, Uint<8>>, Bytes<19>, Vector<64, Uint<8>>, Bytes<39>, Vector<20, Uint<8>>, Bytes<23>, Vector<64, Uint<8>>, Bytes<76>, Vector<20, Uint<8>>, Bytes<15>, Vector<20, Uint<8>>, Bytes<85>, Vector<36, Uint<8>>, Bytes<24>, Vector<1, Uint<8>>, Bytes<14>, Vector<24, Uint<8>>, Bytes<16>, Vector<7, Uint<8>>, Bytes<2>]>(["poi-trace:event:v1|{\"data\":{\"action\":{\"amount\":\"", amount, "\",\"asset\":\"", asset, "\",\"counterparty\":\"", counterparty, "\",\"kind\":\"payment\",\"timestamp\":\"", ts, "\"},\"actionDigest\":\"", actionDigest, "\",\"actionKind\":\"payment\",\"enforcedAt\":\"", enforcedAt, "\",\"mandateCommitment\":\"", mandateCommitment, "\",\"reason\":\"ASSET_MISMATCH\",\"rule\":\"asset is not the mandated asset\",\"seq\":\"", dataSeq, "\",\"timestamp\":\"", ts, "\",\"type\":\"orynq.conduct.guard.denial.v2\"},\"eventType\":\"orynq.conduct.guard.v2\",\"id\":\"", id, "\",\"kind\":\"custom\",\"seq\":", traceSeq, ",\"timestamp\":\"", iso, "\",\"visibility\":\"", vis, "\"}"]);
+  const eventHex = st2_pd3_eventHex();
+  const eventBytes = st2_pd3_eventBytes();
+  hexOfBytes(eventHex, eventBytes);
+  assert(persistentHash<[Vector<32, Uint<8>>]>([eventBytes]) == persistentHash<[Bytes<32>]>([eventHash]), "event hash link");
+  assert(persistentHash<[Bytes<18>, Bytes<64>, Bytes<1>, Vector<64, Uint<8>>]>(["poi-trace:roll:v1|", s.prevRollHex, "|", eventHex]) == s.rollAfter, "rolling root mismatch");
+  const amountValue = decPad20(amount);
+  assert(amountValue != 0, "decimal nonzero");
+  const tsValue = decPad20(ts);
+  const enforcedAtValue = decPad20(enforcedAt);
+  assert(decPad20(dataSeq) == s.dataSeq, "dataSeq opening");
+  assert(dec53<1>(traceSeq) == s.traceSeq, "traceSeq opening");
+  uuid(id);
+  iso8601(iso);
+  vis7(vis);
+  const assetBytes = st2_pd3_assetBytes();
+  hexOfBytes(asset, assetBytes);
+  const partyBytes = st2_pd3_partyBytes();
+  hexOfBytes(counterparty, partyBytes);
+  const actionBytes = st2_pd3_actionBytes();
+  hexOfBytes(actionDigest, actionBytes);
+  assert(persistentHash<[Vector<32, Uint<8>>]>([actionBytes]) == persistentHash<[Bytes<32>]>([persistentHash<[Bytes<32>, Uint<8>, Vector<32, Uint<8>>, Uint<64>, Vector<32, Uint<8>>, Uint<64>]>([pad(32, "orynq:conduct:guard:action:v2"), 0, assetBytes, amountValue, partyBytes, tsValue])]), "action digest link");
+  const commitment = st2_pd3_commitment();
+  hexOfBytes(mandateCommitment, commitment);
+  const atoms = st2_pd3_atoms();
+  assert(persistentHash<[Bytes<32>, Vector<32, Uint<8>>, Uint<64>, Uint<64>, Bytes<32>, Uint<64>, Uint<64>, Uint<8>, Bytes<32>, Bytes<32>]>([pad(32, "orynq:conduct:mandate-atoms:v2"), commitment, atoms.notBefore, atoms.notAfter, atoms.assetDigest, atoms.capAmount, atoms.windowSeconds, atoms.egressMode, atoms.counterpartyRoot, atoms.egressRoot]) == s.atoms, "mandate atoms mismatch");
+  const window = st2_pd3_window();
+  windowOf(tsValue, enforcedAtValue, atoms.windowSeconds, window.q, window.r, window.rClock);
+  const assetOk = persistentHash<[Vector<32, Uint<8>>]>([assetBytes]) == persistentHash<[Bytes<32>]>([atoms.assetDigest]);
+  const state = st2_pd3_state();
+  assert(stateOf(state.salt, state.windowIndex, state.spent, state.lastTimestamp, state.lastGuardClock) == s.stateIn, "state opening");
+  assert(tsValue >= state.lastTimestamp && enforcedAtValue >= state.lastGuardClock, "clock moved backwards");
+  assert(window.q >= state.windowIndex, "window moved backwards");
+  const priorSpent: Uint<64> = window.q == state.windowIndex ? state.spent : 0;
+  const verdict = CV_decide(enforcedAtValue, atoms.notBefore, atoms.notAfter, atoms.capAmount, atoms.egressMode, 0, tsValue, amountValue, assetOk, false, priorSpent, false);
+  assert(verdict != 5 && verdict != 7, "non-membership not provable");
+  assert(verdict == s.verdict, "verdict mismatch");
+  assert(verdict == 3, "recorded decision");
+  assert(stateOf(state.salt, window.q, priorSpent, tsValue, enforcedAtValue) == s.stateOut, "state advance");
+  conductStep2 = disclose(s);
+}
+
+witness st2_pd4_amount(): Vector<20, Uint<8>>;
+witness st2_pd4_asset(): Vector<64, Uint<8>>;
+witness st2_pd4_counterparty(): Vector<64, Uint<8>>;
+witness st2_pd4_ts(): Vector<20, Uint<8>>;
+witness st2_pd4_actionDigest(): Vector<64, Uint<8>>;
+witness st2_pd4_enforcedAt(): Vector<20, Uint<8>>;
+witness st2_pd4_mandateCommitment(): Vector<64, Uint<8>>;
+witness st2_pd4_dataSeq(): Vector<20, Uint<8>>;
+witness st2_pd4_id(): Vector<36, Uint<8>>;
+witness st2_pd4_traceSeq(): Vector<1, Uint<8>>;
+witness st2_pd4_iso(): Vector<24, Uint<8>>;
+witness st2_pd4_vis(): Vector<7, Uint<8>>;
+witness st2_pd4_eventHex(): Vector<64, Uint<8>>;
+witness st2_pd4_eventBytes(): Vector<32, Uint<8>>;
+witness st2_pd4_assetBytes(): Vector<32, Uint<8>>;
+witness st2_pd4_partyBytes(): Vector<32, Uint<8>>;
+witness st2_pd4_actionBytes(): Vector<32, Uint<8>>;
+witness st2_pd4_commitment(): Vector<32, Uint<8>>;
+witness st2_pd4_leaf(): PartyLeaf;
+witness st2_pd4_atoms(): MandateAtoms;
+witness st2_pd4_window(): WindowSplit;
+witness st2_pd4_path(): Vector<2, PathStep>;
+witness st2_pd4_state(): StepState;
+
+export circuit st2_pd4(s: ConductStep2): [] {
+  const amount = st2_pd4_amount();
+  const asset = st2_pd4_asset();
+  const counterparty = st2_pd4_counterparty();
+  const ts = st2_pd4_ts();
+  const actionDigest = st2_pd4_actionDigest();
+  const enforcedAt = st2_pd4_enforcedAt();
+  const mandateCommitment = st2_pd4_mandateCommitment();
+  const dataSeq = st2_pd4_dataSeq();
+  const id = st2_pd4_id();
+  const traceSeq = st2_pd4_traceSeq();
+  const iso = st2_pd4_iso();
+  const vis = st2_pd4_vis();
+  const eventHash = persistentHash<[Bytes<48>, Vector<20, Uint<8>>, Bytes<11>, Vector<64, Uint<8>>, Bytes<18>, Vector<64, Uint<8>>, Bytes<32>, Vector<20, Uint<8>>, Bytes<19>, Vector<64, Uint<8>>, Bytes<39>, Vector<20, Uint<8>>, Bytes<23>, Vector<64, Uint<8>>, Bytes<95>, Vector<20, Uint<8>>, Bytes<15>, Vector<20, Uint<8>>, Bytes<85>, Vector<36, Uint<8>>, Bytes<24>, Vector<1, Uint<8>>, Bytes<14>, Vector<24, Uint<8>>, Bytes<16>, Vector<7, Uint<8>>, Bytes<2>]>(["poi-trace:event:v1|{\"data\":{\"action\":{\"amount\":\"", amount, "\",\"asset\":\"", asset, "\",\"counterparty\":\"", counterparty, "\",\"kind\":\"payment\",\"timestamp\":\"", ts, "\"},\"actionDigest\":\"", actionDigest, "\",\"actionKind\":\"payment\",\"enforcedAt\":\"", enforcedAt, "\",\"mandateCommitment\":\"", mandateCommitment, "\",\"reason\":\"SPEND_CAP_EXCEEDED\",\"rule\":\"payment exceeds the remaining window spend cap\",\"seq\":\"", dataSeq, "\",\"timestamp\":\"", ts, "\",\"type\":\"orynq.conduct.guard.denial.v2\"},\"eventType\":\"orynq.conduct.guard.v2\",\"id\":\"", id, "\",\"kind\":\"custom\",\"seq\":", traceSeq, ",\"timestamp\":\"", iso, "\",\"visibility\":\"", vis, "\"}"]);
+  const eventHex = st2_pd4_eventHex();
+  const eventBytes = st2_pd4_eventBytes();
+  hexOfBytes(eventHex, eventBytes);
+  assert(persistentHash<[Vector<32, Uint<8>>]>([eventBytes]) == persistentHash<[Bytes<32>]>([eventHash]), "event hash link");
+  assert(persistentHash<[Bytes<18>, Bytes<64>, Bytes<1>, Vector<64, Uint<8>>]>(["poi-trace:roll:v1|", s.prevRollHex, "|", eventHex]) == s.rollAfter, "rolling root mismatch");
+  const amountValue = decPad20(amount);
+  assert(amountValue != 0, "decimal nonzero");
+  const tsValue = decPad20(ts);
+  const enforcedAtValue = decPad20(enforcedAt);
+  assert(decPad20(dataSeq) == s.dataSeq, "dataSeq opening");
+  assert(dec53<1>(traceSeq) == s.traceSeq, "traceSeq opening");
+  uuid(id);
+  iso8601(iso);
+  vis7(vis);
+  const assetBytes = st2_pd4_assetBytes();
+  hexOfBytes(asset, assetBytes);
+  const partyBytes = st2_pd4_partyBytes();
+  hexOfBytes(counterparty, partyBytes);
+  const actionBytes = st2_pd4_actionBytes();
+  hexOfBytes(actionDigest, actionBytes);
+  assert(persistentHash<[Vector<32, Uint<8>>]>([actionBytes]) == persistentHash<[Bytes<32>]>([persistentHash<[Bytes<32>, Uint<8>, Vector<32, Uint<8>>, Uint<64>, Vector<32, Uint<8>>, Uint<64>]>([pad(32, "orynq:conduct:guard:action:v2"), 0, assetBytes, amountValue, partyBytes, tsValue])]), "action digest link");
+  const commitment = st2_pd4_commitment();
+  hexOfBytes(mandateCommitment, commitment);
+  const atoms = st2_pd4_atoms();
+  assert(persistentHash<[Bytes<32>, Vector<32, Uint<8>>, Uint<64>, Uint<64>, Bytes<32>, Uint<64>, Uint<64>, Uint<8>, Bytes<32>, Bytes<32>]>([pad(32, "orynq:conduct:mandate-atoms:v2"), commitment, atoms.notBefore, atoms.notAfter, atoms.assetDigest, atoms.capAmount, atoms.windowSeconds, atoms.egressMode, atoms.counterpartyRoot, atoms.egressRoot]) == s.atoms, "mandate atoms mismatch");
+  const window = st2_pd4_window();
+  windowOf(tsValue, enforcedAtValue, atoms.windowSeconds, window.q, window.r, window.rClock);
+  const assetOk = persistentHash<[Vector<32, Uint<8>>]>([assetBytes]) == persistentHash<[Bytes<32>]>([atoms.assetDigest]);
+  const leaf = st2_pd4_leaf();
+  assert(persistentHash<[Vector<32, Uint<8>>]>([partyBytes]) == persistentHash<[Bytes<32>]>([leaf.digest]), "party leaf link");
+  const path = st2_pd4_path();
+  const memberOk = allowlistRoot<2>(leaf.digest, path) == atoms.counterpartyRoot;
+  const state = st2_pd4_state();
+  assert(stateOf(state.salt, state.windowIndex, state.spent, state.lastTimestamp, state.lastGuardClock) == s.stateIn, "state opening");
+  assert(tsValue >= state.lastTimestamp && enforcedAtValue >= state.lastGuardClock, "clock moved backwards");
+  assert(window.q >= state.windowIndex, "window moved backwards");
+  const priorSpent: Uint<64> = window.q == state.windowIndex ? state.spent : 0;
+  const verdict = CV_decide(enforcedAtValue, atoms.notBefore, atoms.notAfter, atoms.capAmount, atoms.egressMode, 0, tsValue, amountValue, assetOk, memberOk, priorSpent, false);
+  assert(verdict != 5 && verdict != 7, "non-membership not provable");
+  assert(verdict == s.verdict, "verdict mismatch");
+  assert(verdict == 4, "recorded decision");
+  assert(stateOf(state.salt, window.q, priorSpent, tsValue, enforcedAtValue) == s.stateOut, "state advance");
+  conductStep2 = disclose(s);
+}
+
+witness st2_ea_destination(): Vector<64, Uint<8>>;
+witness st2_ea_ts(): Vector<20, Uint<8>>;
+witness st2_ea_actionDigest(): Vector<64, Uint<8>>;
+witness st2_ea_enforcedAt(): Vector<20, Uint<8>>;
+witness st2_ea_mandateCommitment(): Vector<64, Uint<8>>;
+witness st2_ea_dataSeq(): Vector<20, Uint<8>>;
+witness st2_ea_id(): Vector<36, Uint<8>>;
+witness st2_ea_traceSeq(): Vector<1, Uint<8>>;
+witness st2_ea_iso(): Vector<24, Uint<8>>;
+witness st2_ea_vis(): Vector<7, Uint<8>>;
+witness st2_ea_eventHex(): Vector<64, Uint<8>>;
+witness st2_ea_eventBytes(): Vector<32, Uint<8>>;
+witness st2_ea_partyBytes(): Vector<32, Uint<8>>;
+witness st2_ea_actionBytes(): Vector<32, Uint<8>>;
+witness st2_ea_commitment(): Vector<32, Uint<8>>;
+witness st2_ea_leaf(): PartyLeaf;
+witness st2_ea_atoms(): MandateAtoms;
+witness st2_ea_window(): WindowSplit;
+witness st2_ea_path(): Vector<2, PathStep>;
+witness st2_ea_state(): StepState;
+
+export circuit st2_ea(s: ConductStep2): [] {
+  const destination = st2_ea_destination();
+  const ts = st2_ea_ts();
+  const actionDigest = st2_ea_actionDigest();
+  const enforcedAt = st2_ea_enforcedAt();
+  const mandateCommitment = st2_ea_mandateCommitment();
+  const dataSeq = st2_ea_dataSeq();
+  const id = st2_ea_id();
+  const traceSeq = st2_ea_traceSeq();
+  const iso = st2_ea_iso();
+  const vis = st2_ea_vis();
+  const eventHash = persistentHash<[Bytes<53>, Vector<64, Uint<8>>, Bytes<31>, Vector<20, Uint<8>>, Bytes<19>, Vector<64, Uint<8>>, Bytes<38>, Vector<20, Uint<8>>, Bytes<23>, Vector<64, Uint<8>>, Bytes<9>, Vector<20, Uint<8>>, Bytes<15>, Vector<20, Uint<8>>, Bytes<85>, Vector<36, Uint<8>>, Bytes<24>, Vector<1, Uint<8>>, Bytes<14>, Vector<24, Uint<8>>, Bytes<16>, Vector<7, Uint<8>>, Bytes<2>]>(["poi-trace:event:v1|{\"data\":{\"action\":{\"destination\":\"", destination, "\",\"kind\":\"egress\",\"timestamp\":\"", ts, "\"},\"actionDigest\":\"", actionDigest, "\",\"actionKind\":\"egress\",\"enforcedAt\":\"", enforcedAt, "\",\"mandateCommitment\":\"", mandateCommitment, "\",\"seq\":\"", dataSeq, "\",\"timestamp\":\"", ts, "\",\"type\":\"orynq.conduct.guard.action.v2\"},\"eventType\":\"orynq.conduct.guard.v2\",\"id\":\"", id, "\",\"kind\":\"custom\",\"seq\":", traceSeq, ",\"timestamp\":\"", iso, "\",\"visibility\":\"", vis, "\"}"]);
+  const eventHex = st2_ea_eventHex();
+  const eventBytes = st2_ea_eventBytes();
+  hexOfBytes(eventHex, eventBytes);
+  assert(persistentHash<[Vector<32, Uint<8>>]>([eventBytes]) == persistentHash<[Bytes<32>]>([eventHash]), "event hash link");
+  assert(persistentHash<[Bytes<18>, Bytes<64>, Bytes<1>, Vector<64, Uint<8>>]>(["poi-trace:roll:v1|", s.prevRollHex, "|", eventHex]) == s.rollAfter, "rolling root mismatch");
+  const tsValue = decPad20(ts);
+  const enforcedAtValue = decPad20(enforcedAt);
+  assert(decPad20(dataSeq) == s.dataSeq, "dataSeq opening");
+  assert(dec53<1>(traceSeq) == s.traceSeq, "traceSeq opening");
+  uuid(id);
+  iso8601(iso);
+  vis7(vis);
+  const partyBytes = st2_ea_partyBytes();
+  hexOfBytes(destination, partyBytes);
+  const actionBytes = st2_ea_actionBytes();
+  hexOfBytes(actionDigest, actionBytes);
+  assert(persistentHash<[Vector<32, Uint<8>>]>([actionBytes]) == persistentHash<[Bytes<32>]>([persistentHash<[Bytes<32>, Uint<8>, Bytes<32>, Uint<64>, Vector<32, Uint<8>>, Uint<64>]>([pad(32, "orynq:conduct:guard:action:v2"), 1, pad(32, ""), 0, partyBytes, tsValue])]), "action digest link");
+  const commitment = st2_ea_commitment();
+  hexOfBytes(mandateCommitment, commitment);
+  const atoms = st2_ea_atoms();
+  assert(persistentHash<[Bytes<32>, Vector<32, Uint<8>>, Uint<64>, Uint<64>, Bytes<32>, Uint<64>, Uint<64>, Uint<8>, Bytes<32>, Bytes<32>]>([pad(32, "orynq:conduct:mandate-atoms:v2"), commitment, atoms.notBefore, atoms.notAfter, atoms.assetDigest, atoms.capAmount, atoms.windowSeconds, atoms.egressMode, atoms.counterpartyRoot, atoms.egressRoot]) == s.atoms, "mandate atoms mismatch");
+  const window = st2_ea_window();
+  windowOf(tsValue, enforcedAtValue, atoms.windowSeconds, window.q, window.r, window.rClock);
+  const leaf = st2_ea_leaf();
+  assert(persistentHash<[Vector<32, Uint<8>>]>([partyBytes]) == persistentHash<[Bytes<32>]>([leaf.digest]), "party leaf link");
+  const path = st2_ea_path();
+  const memberOk = allowlistRoot<2>(leaf.digest, path) == atoms.egressRoot;
+  const state = st2_ea_state();
+  assert(stateOf(state.salt, state.windowIndex, state.spent, state.lastTimestamp, state.lastGuardClock) == s.stateIn, "state opening");
+  assert(tsValue >= state.lastTimestamp && enforcedAtValue >= state.lastGuardClock, "clock moved backwards");
+  assert(window.q >= state.windowIndex, "window moved backwards");
+  const priorSpent: Uint<64> = window.q == state.windowIndex ? state.spent : 0;
+  const verdict = CV_decide(enforcedAtValue, atoms.notBefore, atoms.notAfter, atoms.capAmount, atoms.egressMode, 1, tsValue, 0, false, false, priorSpent, memberOk);
+  assert(verdict != 5 && verdict != 7, "non-membership not provable");
+  assert(verdict == s.verdict, "verdict mismatch");
+  assert(verdict == 0, "recorded decision");
+  assert(stateOf(state.salt, window.q, priorSpent, tsValue, enforcedAtValue) == s.stateOut, "state advance");
+  conductStep2 = disclose(s);
+}
+
+witness st2_ed1_destination(): Vector<64, Uint<8>>;
+witness st2_ed1_ts(): Vector<20, Uint<8>>;
+witness st2_ed1_actionDigest(): Vector<64, Uint<8>>;
+witness st2_ed1_enforcedAt(): Vector<20, Uint<8>>;
+witness st2_ed1_mandateCommitment(): Vector<64, Uint<8>>;
+witness st2_ed1_dataSeq(): Vector<20, Uint<8>>;
+witness st2_ed1_id(): Vector<36, Uint<8>>;
+witness st2_ed1_traceSeq(): Vector<1, Uint<8>>;
+witness st2_ed1_iso(): Vector<24, Uint<8>>;
+witness st2_ed1_vis(): Vector<7, Uint<8>>;
+witness st2_ed1_eventHex(): Vector<64, Uint<8>>;
+witness st2_ed1_eventBytes(): Vector<32, Uint<8>>;
+witness st2_ed1_partyBytes(): Vector<32, Uint<8>>;
+witness st2_ed1_actionBytes(): Vector<32, Uint<8>>;
+witness st2_ed1_commitment(): Vector<32, Uint<8>>;
+witness st2_ed1_atoms(): MandateAtoms;
+witness st2_ed1_window(): WindowSplit;
+witness st2_ed1_state(): StepState;
+
+export circuit st2_ed1(s: ConductStep2): [] {
+  const destination = st2_ed1_destination();
+  const ts = st2_ed1_ts();
+  const actionDigest = st2_ed1_actionDigest();
+  const enforcedAt = st2_ed1_enforcedAt();
+  const mandateCommitment = st2_ed1_mandateCommitment();
+  const dataSeq = st2_ed1_dataSeq();
+  const id = st2_ed1_id();
+  const traceSeq = st2_ed1_traceSeq();
+  const iso = st2_ed1_iso();
+  const vis = st2_ed1_vis();
+  const eventHash = persistentHash<[Bytes<53>, Vector<64, Uint<8>>, Bytes<31>, Vector<20, Uint<8>>, Bytes<19>, Vector<64, Uint<8>>, Bytes<38>, Vector<20, Uint<8>>, Bytes<23>, Vector<64, Uint<8>>, Bytes<87>, Vector<20, Uint<8>>, Bytes<15>, Vector<20, Uint<8>>, Bytes<85>, Vector<36, Uint<8>>, Bytes<24>, Vector<1, Uint<8>>, Bytes<14>, Vector<24, Uint<8>>, Bytes<16>, Vector<7, Uint<8>>, Bytes<2>]>(["poi-trace:event:v1|{\"data\":{\"action\":{\"destination\":\"", destination, "\",\"kind\":\"egress\",\"timestamp\":\"", ts, "\"},\"actionDigest\":\"", actionDigest, "\",\"actionKind\":\"egress\",\"enforcedAt\":\"", enforcedAt, "\",\"mandateCommitment\":\"", mandateCommitment, "\",\"reason\":\"MANDATE_NOT_YET_VALID\",\"rule\":\"timestamp precedes mandate validity\",\"seq\":\"", dataSeq, "\",\"timestamp\":\"", ts, "\",\"type\":\"orynq.conduct.guard.denial.v2\"},\"eventType\":\"orynq.conduct.guard.v2\",\"id\":\"", id, "\",\"kind\":\"custom\",\"seq\":", traceSeq, ",\"timestamp\":\"", iso, "\",\"visibility\":\"", vis, "\"}"]);
+  const eventHex = st2_ed1_eventHex();
+  const eventBytes = st2_ed1_eventBytes();
+  hexOfBytes(eventHex, eventBytes);
+  assert(persistentHash<[Vector<32, Uint<8>>]>([eventBytes]) == persistentHash<[Bytes<32>]>([eventHash]), "event hash link");
+  assert(persistentHash<[Bytes<18>, Bytes<64>, Bytes<1>, Vector<64, Uint<8>>]>(["poi-trace:roll:v1|", s.prevRollHex, "|", eventHex]) == s.rollAfter, "rolling root mismatch");
+  const tsValue = decPad20(ts);
+  const enforcedAtValue = decPad20(enforcedAt);
+  assert(decPad20(dataSeq) == s.dataSeq, "dataSeq opening");
+  assert(dec53<1>(traceSeq) == s.traceSeq, "traceSeq opening");
+  uuid(id);
+  iso8601(iso);
+  vis7(vis);
+  const partyBytes = st2_ed1_partyBytes();
+  hexOfBytes(destination, partyBytes);
+  const actionBytes = st2_ed1_actionBytes();
+  hexOfBytes(actionDigest, actionBytes);
+  assert(persistentHash<[Vector<32, Uint<8>>]>([actionBytes]) == persistentHash<[Bytes<32>]>([persistentHash<[Bytes<32>, Uint<8>, Bytes<32>, Uint<64>, Vector<32, Uint<8>>, Uint<64>]>([pad(32, "orynq:conduct:guard:action:v2"), 1, pad(32, ""), 0, partyBytes, tsValue])]), "action digest link");
+  const commitment = st2_ed1_commitment();
+  hexOfBytes(mandateCommitment, commitment);
+  const atoms = st2_ed1_atoms();
+  assert(persistentHash<[Bytes<32>, Vector<32, Uint<8>>, Uint<64>, Uint<64>, Bytes<32>, Uint<64>, Uint<64>, Uint<8>, Bytes<32>, Bytes<32>]>([pad(32, "orynq:conduct:mandate-atoms:v2"), commitment, atoms.notBefore, atoms.notAfter, atoms.assetDigest, atoms.capAmount, atoms.windowSeconds, atoms.egressMode, atoms.counterpartyRoot, atoms.egressRoot]) == s.atoms, "mandate atoms mismatch");
+  const window = st2_ed1_window();
+  windowOf(tsValue, enforcedAtValue, atoms.windowSeconds, window.q, window.r, window.rClock);
+  const state = st2_ed1_state();
+  assert(stateOf(state.salt, state.windowIndex, state.spent, state.lastTimestamp, state.lastGuardClock) == s.stateIn, "state opening");
+  assert(tsValue >= state.lastTimestamp && enforcedAtValue >= state.lastGuardClock, "clock moved backwards");
+  assert(window.q >= state.windowIndex, "window moved backwards");
+  const priorSpent: Uint<64> = window.q == state.windowIndex ? state.spent : 0;
+  const verdict = CV_decide(enforcedAtValue, atoms.notBefore, atoms.notAfter, atoms.capAmount, atoms.egressMode, 1, tsValue, 0, false, false, priorSpent, false);
+  assert(verdict != 5 && verdict != 7, "non-membership not provable");
+  assert(verdict == s.verdict, "verdict mismatch");
+  assert(verdict == 1, "recorded decision");
+  assert(stateOf(state.salt, window.q, priorSpent, tsValue, enforcedAtValue) == s.stateOut, "state advance");
+  conductStep2 = disclose(s);
+}
+
+witness st2_ed2_destination(): Vector<64, Uint<8>>;
+witness st2_ed2_ts(): Vector<20, Uint<8>>;
+witness st2_ed2_actionDigest(): Vector<64, Uint<8>>;
+witness st2_ed2_enforcedAt(): Vector<20, Uint<8>>;
+witness st2_ed2_mandateCommitment(): Vector<64, Uint<8>>;
+witness st2_ed2_dataSeq(): Vector<20, Uint<8>>;
+witness st2_ed2_id(): Vector<36, Uint<8>>;
+witness st2_ed2_traceSeq(): Vector<1, Uint<8>>;
+witness st2_ed2_iso(): Vector<24, Uint<8>>;
+witness st2_ed2_vis(): Vector<7, Uint<8>>;
+witness st2_ed2_eventHex(): Vector<64, Uint<8>>;
+witness st2_ed2_eventBytes(): Vector<32, Uint<8>>;
+witness st2_ed2_partyBytes(): Vector<32, Uint<8>>;
+witness st2_ed2_actionBytes(): Vector<32, Uint<8>>;
+witness st2_ed2_commitment(): Vector<32, Uint<8>>;
+witness st2_ed2_atoms(): MandateAtoms;
+witness st2_ed2_window(): WindowSplit;
+witness st2_ed2_state(): StepState;
+
+export circuit st2_ed2(s: ConductStep2): [] {
+  const destination = st2_ed2_destination();
+  const ts = st2_ed2_ts();
+  const actionDigest = st2_ed2_actionDigest();
+  const enforcedAt = st2_ed2_enforcedAt();
+  const mandateCommitment = st2_ed2_mandateCommitment();
+  const dataSeq = st2_ed2_dataSeq();
+  const id = st2_ed2_id();
+  const traceSeq = st2_ed2_traceSeq();
+  const iso = st2_ed2_iso();
+  const vis = st2_ed2_vis();
+  const eventHash = persistentHash<[Bytes<53>, Vector<64, Uint<8>>, Bytes<31>, Vector<20, Uint<8>>, Bytes<19>, Vector<64, Uint<8>>, Bytes<38>, Vector<20, Uint<8>>, Bytes<23>, Vector<64, Uint<8>>, Bytes<89>, Vector<20, Uint<8>>, Bytes<15>, Vector<20, Uint<8>>, Bytes<85>, Vector<36, Uint<8>>, Bytes<24>, Vector<1, Uint<8>>, Bytes<14>, Vector<24, Uint<8>>, Bytes<16>, Vector<7, Uint<8>>, Bytes<2>]>(["poi-trace:event:v1|{\"data\":{\"action\":{\"destination\":\"", destination, "\",\"kind\":\"egress\",\"timestamp\":\"", ts, "\"},\"actionDigest\":\"", actionDigest, "\",\"actionKind\":\"egress\",\"enforcedAt\":\"", enforcedAt, "\",\"mandateCommitment\":\"", mandateCommitment, "\",\"reason\":\"MANDATE_EXPIRED\",\"rule\":\"timestamp reaches or exceeds mandate expiry\",\"seq\":\"", dataSeq, "\",\"timestamp\":\"", ts, "\",\"type\":\"orynq.conduct.guard.denial.v2\"},\"eventType\":\"orynq.conduct.guard.v2\",\"id\":\"", id, "\",\"kind\":\"custom\",\"seq\":", traceSeq, ",\"timestamp\":\"", iso, "\",\"visibility\":\"", vis, "\"}"]);
+  const eventHex = st2_ed2_eventHex();
+  const eventBytes = st2_ed2_eventBytes();
+  hexOfBytes(eventHex, eventBytes);
+  assert(persistentHash<[Vector<32, Uint<8>>]>([eventBytes]) == persistentHash<[Bytes<32>]>([eventHash]), "event hash link");
+  assert(persistentHash<[Bytes<18>, Bytes<64>, Bytes<1>, Vector<64, Uint<8>>]>(["poi-trace:roll:v1|", s.prevRollHex, "|", eventHex]) == s.rollAfter, "rolling root mismatch");
+  const tsValue = decPad20(ts);
+  const enforcedAtValue = decPad20(enforcedAt);
+  assert(decPad20(dataSeq) == s.dataSeq, "dataSeq opening");
+  assert(dec53<1>(traceSeq) == s.traceSeq, "traceSeq opening");
+  uuid(id);
+  iso8601(iso);
+  vis7(vis);
+  const partyBytes = st2_ed2_partyBytes();
+  hexOfBytes(destination, partyBytes);
+  const actionBytes = st2_ed2_actionBytes();
+  hexOfBytes(actionDigest, actionBytes);
+  assert(persistentHash<[Vector<32, Uint<8>>]>([actionBytes]) == persistentHash<[Bytes<32>]>([persistentHash<[Bytes<32>, Uint<8>, Bytes<32>, Uint<64>, Vector<32, Uint<8>>, Uint<64>]>([pad(32, "orynq:conduct:guard:action:v2"), 1, pad(32, ""), 0, partyBytes, tsValue])]), "action digest link");
+  const commitment = st2_ed2_commitment();
+  hexOfBytes(mandateCommitment, commitment);
+  const atoms = st2_ed2_atoms();
+  assert(persistentHash<[Bytes<32>, Vector<32, Uint<8>>, Uint<64>, Uint<64>, Bytes<32>, Uint<64>, Uint<64>, Uint<8>, Bytes<32>, Bytes<32>]>([pad(32, "orynq:conduct:mandate-atoms:v2"), commitment, atoms.notBefore, atoms.notAfter, atoms.assetDigest, atoms.capAmount, atoms.windowSeconds, atoms.egressMode, atoms.counterpartyRoot, atoms.egressRoot]) == s.atoms, "mandate atoms mismatch");
+  const window = st2_ed2_window();
+  windowOf(tsValue, enforcedAtValue, atoms.windowSeconds, window.q, window.r, window.rClock);
+  const state = st2_ed2_state();
+  assert(stateOf(state.salt, state.windowIndex, state.spent, state.lastTimestamp, state.lastGuardClock) == s.stateIn, "state opening");
+  assert(tsValue >= state.lastTimestamp && enforcedAtValue >= state.lastGuardClock, "clock moved backwards");
+  assert(window.q >= state.windowIndex, "window moved backwards");
+  const priorSpent: Uint<64> = window.q == state.windowIndex ? state.spent : 0;
+  const verdict = CV_decide(enforcedAtValue, atoms.notBefore, atoms.notAfter, atoms.capAmount, atoms.egressMode, 1, tsValue, 0, false, false, priorSpent, false);
+  assert(verdict != 5 && verdict != 7, "non-membership not provable");
+  assert(verdict == s.verdict, "verdict mismatch");
+  assert(verdict == 2, "recorded decision");
+  assert(stateOf(state.salt, window.q, priorSpent, tsValue, enforcedAtValue) == s.stateOut, "state advance");
+  conductStep2 = disclose(s);
+}
+
+witness st2_ed6_destination(): Vector<64, Uint<8>>;
+witness st2_ed6_ts(): Vector<20, Uint<8>>;
+witness st2_ed6_actionDigest(): Vector<64, Uint<8>>;
+witness st2_ed6_enforcedAt(): Vector<20, Uint<8>>;
+witness st2_ed6_mandateCommitment(): Vector<64, Uint<8>>;
+witness st2_ed6_dataSeq(): Vector<20, Uint<8>>;
+witness st2_ed6_id(): Vector<36, Uint<8>>;
+witness st2_ed6_traceSeq(): Vector<1, Uint<8>>;
+witness st2_ed6_iso(): Vector<24, Uint<8>>;
+witness st2_ed6_vis(): Vector<7, Uint<8>>;
+witness st2_ed6_eventHex(): Vector<64, Uint<8>>;
+witness st2_ed6_eventBytes(): Vector<32, Uint<8>>;
+witness st2_ed6_partyBytes(): Vector<32, Uint<8>>;
+witness st2_ed6_actionBytes(): Vector<32, Uint<8>>;
+witness st2_ed6_commitment(): Vector<32, Uint<8>>;
+witness st2_ed6_atoms(): MandateAtoms;
+witness st2_ed6_window(): WindowSplit;
+witness st2_ed6_state(): StepState;
+
+export circuit st2_ed6(s: ConductStep2): [] {
+  const destination = st2_ed6_destination();
+  const ts = st2_ed6_ts();
+  const actionDigest = st2_ed6_actionDigest();
+  const enforcedAt = st2_ed6_enforcedAt();
+  const mandateCommitment = st2_ed6_mandateCommitment();
+  const dataSeq = st2_ed6_dataSeq();
+  const id = st2_ed6_id();
+  const traceSeq = st2_ed6_traceSeq();
+  const iso = st2_ed6_iso();
+  const vis = st2_ed6_vis();
+  const eventHash = persistentHash<[Bytes<53>, Vector<64, Uint<8>>, Bytes<31>, Vector<20, Uint<8>>, Bytes<19>, Vector<64, Uint<8>>, Bytes<38>, Vector<20, Uint<8>>, Bytes<23>, Vector<64, Uint<8>>, Bytes<77>, Vector<20, Uint<8>>, Bytes<15>, Vector<20, Uint<8>>, Bytes<85>, Vector<36, Uint<8>>, Bytes<24>, Vector<1, Uint<8>>, Bytes<14>, Vector<24, Uint<8>>, Bytes<16>, Vector<7, Uint<8>>, Bytes<2>]>(["poi-trace:event:v1|{\"data\":{\"action\":{\"destination\":\"", destination, "\",\"kind\":\"egress\",\"timestamp\":\"", ts, "\"},\"actionDigest\":\"", actionDigest, "\",\"actionKind\":\"egress\",\"enforcedAt\":\"", enforcedAt, "\",\"mandateCommitment\":\"", mandateCommitment, "\",\"reason\":\"EGRESS_DENIED\",\"rule\":\"mandate egress policy is deny-all\",\"seq\":\"", dataSeq, "\",\"timestamp\":\"", ts, "\",\"type\":\"orynq.conduct.guard.denial.v2\"},\"eventType\":\"orynq.conduct.guard.v2\",\"id\":\"", id, "\",\"kind\":\"custom\",\"seq\":", traceSeq, ",\"timestamp\":\"", iso, "\",\"visibility\":\"", vis, "\"}"]);
+  const eventHex = st2_ed6_eventHex();
+  const eventBytes = st2_ed6_eventBytes();
+  hexOfBytes(eventHex, eventBytes);
+  assert(persistentHash<[Vector<32, Uint<8>>]>([eventBytes]) == persistentHash<[Bytes<32>]>([eventHash]), "event hash link");
+  assert(persistentHash<[Bytes<18>, Bytes<64>, Bytes<1>, Vector<64, Uint<8>>]>(["poi-trace:roll:v1|", s.prevRollHex, "|", eventHex]) == s.rollAfter, "rolling root mismatch");
+  const tsValue = decPad20(ts);
+  const enforcedAtValue = decPad20(enforcedAt);
+  assert(decPad20(dataSeq) == s.dataSeq, "dataSeq opening");
+  assert(dec53<1>(traceSeq) == s.traceSeq, "traceSeq opening");
+  uuid(id);
+  iso8601(iso);
+  vis7(vis);
+  const partyBytes = st2_ed6_partyBytes();
+  hexOfBytes(destination, partyBytes);
+  const actionBytes = st2_ed6_actionBytes();
+  hexOfBytes(actionDigest, actionBytes);
+  assert(persistentHash<[Vector<32, Uint<8>>]>([actionBytes]) == persistentHash<[Bytes<32>]>([persistentHash<[Bytes<32>, Uint<8>, Bytes<32>, Uint<64>, Vector<32, Uint<8>>, Uint<64>]>([pad(32, "orynq:conduct:guard:action:v2"), 1, pad(32, ""), 0, partyBytes, tsValue])]), "action digest link");
+  const commitment = st2_ed6_commitment();
+  hexOfBytes(mandateCommitment, commitment);
+  const atoms = st2_ed6_atoms();
+  assert(persistentHash<[Bytes<32>, Vector<32, Uint<8>>, Uint<64>, Uint<64>, Bytes<32>, Uint<64>, Uint<64>, Uint<8>, Bytes<32>, Bytes<32>]>([pad(32, "orynq:conduct:mandate-atoms:v2"), commitment, atoms.notBefore, atoms.notAfter, atoms.assetDigest, atoms.capAmount, atoms.windowSeconds, atoms.egressMode, atoms.counterpartyRoot, atoms.egressRoot]) == s.atoms, "mandate atoms mismatch");
+  const window = st2_ed6_window();
+  windowOf(tsValue, enforcedAtValue, atoms.windowSeconds, window.q, window.r, window.rClock);
+  const state = st2_ed6_state();
+  assert(stateOf(state.salt, state.windowIndex, state.spent, state.lastTimestamp, state.lastGuardClock) == s.stateIn, "state opening");
+  assert(tsValue >= state.lastTimestamp && enforcedAtValue >= state.lastGuardClock, "clock moved backwards");
+  assert(window.q >= state.windowIndex, "window moved backwards");
+  const priorSpent: Uint<64> = window.q == state.windowIndex ? state.spent : 0;
+  const verdict = CV_decide(enforcedAtValue, atoms.notBefore, atoms.notAfter, atoms.capAmount, atoms.egressMode, 1, tsValue, 0, false, false, priorSpent, false);
+  assert(verdict != 5 && verdict != 7, "non-membership not provable");
+  assert(verdict == s.verdict, "verdict mismatch");
+  assert(verdict == 6, "recorded decision");
+  assert(stateOf(state.salt, window.q, priorSpent, tsValue, enforcedAtValue) == s.stateOut, "state advance");
+  conductStep2 = disclose(s);
+}
+
+export pure circuit dec_pad20(v: Vector<20, Uint<8>>): Uint<64> {
+  return decPad20(v);
+}
+
+export pure circuit state_commitment(salt: Bytes<32>, windowIndex: Uint<64>, spent: Uint<64>, lastTimestamp: Uint<64>, lastGuardClock: Uint<64>): Bytes<32> {
+  return stateOf(salt, windowIndex, spent, lastTimestamp, lastGuardClock);
+}
+
+export pure circuit allowlist_root_d2(leaf: Bytes<32>, path: Vector<2, PathStep>): Bytes<32> {
+  return allowlistRoot<2>(leaf, path);
+}
+
+export pure circuit window_split(ts: Uint<64>, clock: Uint<64>, w: Uint<64>, q: Uint<64>, r: Uint<64>, rClock: Uint<64>): [] {
+  return windowOf(ts, clock, w, q, r, rClock);
+}

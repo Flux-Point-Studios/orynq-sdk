@@ -1,15 +1,10 @@
 /**
- * Every guard event kind, as its canonical segments: `{c}` constants and `{v, lex, max?, nonzero?}` values.
+ * Every guard event kind of a template, v1 unless another is given, as its canonical segments: `{c}` constants and
+ * `{v, lex, max?, nonzero?}` values.
+ * @param {typeof TEMPLATE} [template]
  * @returns {Record<string, Segment[]>}
  */
-export function expandKinds(): Record<string, Segment[]>;
-/**
- * The kind of a process-trace guard event, its value segments keyed by the template's value names, and the byte
- * lengths that select its class. Throws `<CODE>: <reason>` for an event outside every class.
- * @param {unknown} event
- * @returns {ClassifiedEvent}
- */
-export function classify(event: unknown): ClassifiedEvent;
+export function expandKinds(template?: typeof TEMPLATE): Record<string, Segment[]>;
 /**
  * The compiled opening circuit for a classified event.
  * @param {ClassifiedEvent} classified
@@ -110,6 +105,51 @@ export function emitSteps(): string;
 /** A bounded, stateful generation that reuses the existing canonical opening and verdict code. */
 export function emitReplayV1(): string;
 /**
+ * The compiled v2 step circuit for a classified v2 event. A denial for a party on no list has none.
+ * @param {Pick<ClassifiedEvent, "kind" | "lengths">} classified
+ * @returns {string}
+ */
+export function stepClassV2({ kind, lengths }: Pick<ClassifiedEvent, "kind" | "lengths">): string;
+/**
+ * The lowercase hex of the v2 action digest a v2 step class recomputes from the event's own values: SHA-256 over the
+ * zero-padded domain, the kind byte, the asset digest (32 zero bytes for egress), the amount (0 for egress), the party
+ * leaf and the action time, each uint as 8 little-endian bytes. A value outside uint64 reads as 0.
+ * @param {string} circuit
+ * @param {Readonly<Record<string, Uint8Array>>} segments
+ * @returns {Uint8Array}
+ */
+export function stepActionDigestV2(circuit: string, segments: Readonly<Record<string, Uint8Array>>): Uint8Array;
+/**
+ * The witnesses and statement that open `segments` as a step of the v2 class `circuit` after the rolling hash
+ * `prevRollHex`, under the mandate atoms, membership path and opened state of `context`, and the state the step
+ * advances to. The segments may hold any bytes: the hash chain, K2, the window split, the state and the statement are
+ * derived from them as the circuit derives them, and a value outside uint64 reads as 0.
+ * @param {string} circuit
+ * @param {Readonly<Record<string, Uint8Array>>} segments
+ * @param {string} prevRollHex
+ * @param {{ atoms: StepAtoms, path?: readonly PathLevel[], state: StepState, commitment?: Uint8Array, window?: StepWindow }} context
+ * @returns {{ witnesses: Record<string, Uint8Array | StepAtoms | StepWindow | StepState | { digest: Uint8Array } | readonly PathLevel[]>, statement: Record<string, Uint8Array | bigint>, next: StepState }}
+ */
+export function stepOpeningV2(circuit: string, segments: Readonly<Record<string, Uint8Array>>, prevRollHex: string, context: {
+    atoms: StepAtoms;
+    path?: readonly PathLevel[];
+    state: StepState;
+    commitment?: Uint8Array;
+    window?: StepWindow;
+}): {
+    witnesses: Record<string, Uint8Array | StepAtoms | StepWindow | StepState | {
+        digest: Uint8Array;
+    } | readonly PathLevel[]>;
+    statement: Record<string, Uint8Array | bigint>;
+    next: StepState;
+};
+/**
+ * The Compact source of the v2 step circuits of every `steps2` class in classes.json, and the pure probes of their
+ * gadgets.
+ * @returns {string}
+ */
+export function emitSteps2(): string;
+/**
  * How many exact-length classes, and so circuits and verifier keys, the v1 encodings span. Arithmetic over the
  * template's bounds, not a measurement: the whole payment-action envelope, the same with ten-digit times and one asset,
  * the pairs of DID lengths of a mandate, and what a fixed-width encoding would leave per template (the trace sequence's
@@ -123,13 +163,21 @@ export function classCounts(): {
     fixedWidthPerTemplate: bigint;
 };
 export const TEMPLATE: any;
+export const TEMPLATE_V2: any;
 export const CLASSES: any;
 export function valueSpecs(kind: string): Map<string, Segment>;
+export function classify(event: unknown): ClassifiedEvent;
+export function classifyV2(event: unknown): ClassifiedEvent;
 /**
  * The domain-prefixed preimage of a classified event.
  * @type {(classified: Pick<ClassifiedEvent, "kind" | "values">) => string}
  */
 export const render: (classified: Pick<ClassifiedEvent, "kind" | "values">) => string;
+/**
+ * The domain-prefixed preimage of a classified v2 event.
+ * @type {(classified: Pick<ClassifiedEvent, "kind" | "values">) => string}
+ */
+export const renderV2: (classified: Pick<ClassifiedEvent, "kind" | "values">) => string;
 /**
  * The UTF-8 bytes of each value of a classified event: the witness segments of its opening.
  * @type {(classified: ClassifiedEvent) => Record<string, Uint8Array>}
@@ -149,6 +197,7 @@ export function stepActionDigest(circuit: string, segments: Readonly<Record<stri
 /** The depths the steps unit compiles a pure probe of the path gadget at. */
 export const PATH_PROBE_DEPTHS: number[];
 export const REPLAY_V1_CLASSES: readonly string[];
+export function stateCommitmentV2(state: StepState): Uint8Array;
 export type Segment = {
     c?: string;
     v?: string;
@@ -184,4 +233,11 @@ export type StepWindow = {
     q: bigint;
     r: bigint;
     rClock: bigint;
+};
+export type StepState = {
+    salt: Uint8Array;
+    windowIndex: bigint;
+    spent: bigint;
+    lastTimestamp: bigint;
+    lastGuardClock: bigint;
 };

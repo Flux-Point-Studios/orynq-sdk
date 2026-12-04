@@ -7,14 +7,16 @@
     "zkir": "midnight-zkir 2.1.0"
   },
   "sources": {
-    "circuits/conduct/classes.json": "48938ca224fd80af4b5c1d98ba0df82820fa091401d1379ac8d40fbb2e29aa32",
+    "circuits/conduct/classes.json": "c14ee234de1a08281cd280cadfc99ad88cb751d12ac9c8135a942defe124487f",
     "circuits/conduct/gadgets.compact": "4e3c4857455a0475fe0368de46453172872aba6daf64ab05adeb6f29152dd23f",
-    "circuits/conduct/mutants.json": "17c197f0ebc7b7036685c7a9bb089a26663564c44a2f626cf26178eecce98f1d",
+    "circuits/conduct/mutants.json": "60dd1f14f7ca193c31d32239df498d771cd4ce0fd0d94024cea8005d28941fed",
     "circuits/conduct/openings.generated.compact": "194cce237e9e0eac2e3797c089565c5de73c3ee358fd7f3da7e87a2cd770ce1a",
     "circuits/conduct/predicate.compact": "b83ec16fbb500bfa9537c7b6930c44489826c772284f7953a922d1abd7e9b2c0",
     "circuits/conduct/reference/poac_verdict_core.compact": "189fc0ac6f6d36f85591d82e1b470478ee5df6be6a580cd97462673a12b29605",
     "circuits/conduct/steps.generated.compact": "2f5927226ed82e3e98d36e836e2795dd5851963e50d81d90ab354c69fac4bb8d",
+    "circuits/conduct/steps2.generated.compact": "f0244043c4d5a3c58540a91b4a58b1497009995143b5d0de0b6d7ae3b74fa995",
     "circuits/conduct/templates/guard-event-v1.json": "48537eb87fc8d870896e0dec4b5dfade90f3067c51bee186239d2bfbe83c07ee",
+    "circuits/conduct/templates/guard-event-v2.json": "010a30aee166dd9a31f53534ef247304d602bfe1089ca6b4d394142ee7c8b9ea",
     "circuits/conduct/verdict_core.compact": "bb063e92994397f84757161f4c36c94a1088945b60f40d97bf163e10b76593d1",
     "onchain/conduct-v1/state.compact": "9fd37c54f28ab038da603c833935cb263fa734019af5536027fb7174cc1c3348"
   },
@@ -516,6 +518,212 @@
             "private_input": 325,
             "reconstitute_field": 6,
             "test_eq": 181
+          }
+        }
+      }
+    },
+    "steps2": {
+      "pureExportInvariant": true,
+      "circuits": {
+        "st2_ea": {
+          "zkirSha256": "4b2520eb1b57fbe4001ac9ecfe2c8ddf67492560445d45e173439bb49133b8a4",
+          "k": 17,
+          "rows": 94680,
+          "ops": {
+            "total": 6635,
+            "persistent_hash": 14,
+            "add": 760,
+            "assert": 529,
+            "cond_select": 1892,
+            "constrain_bits": 556,
+            "constrain_to_boolean": 4,
+            "declare_pub_input": 31,
+            "less_than": 1320,
+            "load_imm": 49,
+            "mul": 186,
+            "neg": 573,
+            "pi_skip": 3,
+            "private_input": 542,
+            "reconstitute_field": 6,
+            "test_eq": 170
+          }
+        },
+        "st2_ed1": {
+          "zkirSha256": "1733539cbd88f76e26bf26fced9e1e106ca234c103c7fbc76481fbf881ae9f73",
+          "k": 17,
+          "rows": 83911,
+          "ops": {
+            "total": 6579,
+            "persistent_hash": 10,
+            "add": 760,
+            "assert": 526,
+            "cond_select": 1871,
+            "constrain_bits": 550,
+            "declare_pub_input": 31,
+            "less_than": 1320,
+            "load_imm": 49,
+            "mul": 186,
+            "neg": 573,
+            "pi_skip": 3,
+            "private_input": 532,
+            "reconstitute_field": 6,
+            "test_eq": 162
+          }
+        },
+        "st2_ed2": {
+          "zkirSha256": "bb1752baf8c2ad45b6deffeecea8f7e4adad9d421da14bf026fcc96fa7a46a4c",
+          "k": 17,
+          "rows": 83913,
+          "ops": {
+            "total": 6579,
+            "persistent_hash": 10,
+            "add": 760,
+            "assert": 526,
+            "cond_select": 1871,
+            "constrain_bits": 550,
+            "declare_pub_input": 31,
+            "less_than": 1320,
+            "load_imm": 49,
+            "mul": 186,
+            "neg": 573,
+            "pi_skip": 3,
+            "private_input": 532,
+            "reconstitute_field": 6,
+            "test_eq": 162
+          }
+        },
+        "st2_ed6": {
+          "zkirSha256": "33f46ee9b295f55c137a2bde9919355bff5596ec82954b90badebce026b57373",
+          "k": 17,
+          "rows": 83901,
+          "ops": {
+            "total": 6579,
+            "persistent_hash": 10,
+            "add": 760,
+            "assert": 526,
+            "cond_select": 1871,
+            "constrain_bits": 550,
+            "declare_pub_input": 31,
+            "less_than": 1320,
+            "load_imm": 49,
+            "mul": 186,
+            "neg": 573,
+            "pi_skip": 3,
+            "private_input": 532,
+            "reconstitute_field": 6,
+            "test_eq": 162
+          }
+        },
+        "st2_pa": {
+          "zkirSha256": "a701d1906d6b29984ffb31b9a50374ed875e3a17b5fa8386477160fbfee342f9",
+          "k": 17,
+          "rows": 107612,
+          "ops": {
+            "total": 8157,
+            "persistent_hash": 16,
+            "add": 960,
+            "assert": 647,
+            "cond_select": 2325,
+            "constrain_bits": 674,
+            "constrain_to_boolean": 4,
+            "declare_pub_input": 31,
+            "less_than": 1618,
+            "load_imm": 53,
+            "mul": 237,
+            "neg": 721,
+            "pi_skip": 3,
+            "private_input": 658,
+            "reconstitute_field": 6,
+            "test_eq": 204
+          }
+        },
+        "st2_pd1": {
+          "zkirSha256": "cb2f1a5d9b81506f5a7214653c97742b94ce767d0b368a7bf5e1c9af9467348b",
+          "k": 17,
+          "rows": 96728,
+          "ops": {
+            "total": 8091,
+            "persistent_hash": 12,
+            "add": 959,
+            "assert": 644,
+            "cond_select": 2298,
+            "constrain_bits": 667,
+            "declare_pub_input": 31,
+            "less_than": 1617,
+            "load_imm": 52,
+            "mul": 237,
+            "neg": 721,
+            "pi_skip": 3,
+            "private_input": 648,
+            "reconstitute_field": 6,
+            "test_eq": 196
+          }
+        },
+        "st2_pd2": {
+          "zkirSha256": "ba7a51f6f3c61457f4b518f08a03b2fbc5e071442e178a30ab43f0d061b88aaf",
+          "k": 17,
+          "rows": 96730,
+          "ops": {
+            "total": 8091,
+            "persistent_hash": 12,
+            "add": 959,
+            "assert": 644,
+            "cond_select": 2298,
+            "constrain_bits": 667,
+            "declare_pub_input": 31,
+            "less_than": 1617,
+            "load_imm": 52,
+            "mul": 237,
+            "neg": 721,
+            "pi_skip": 3,
+            "private_input": 648,
+            "reconstitute_field": 6,
+            "test_eq": 196
+          }
+        },
+        "st2_pd3": {
+          "zkirSha256": "e5704b017e715209f8a5a821ff8e9733cf1b38bdbe208ad48e3791b1548838cb",
+          "k": 17,
+          "rows": 96717,
+          "ops": {
+            "total": 8091,
+            "persistent_hash": 12,
+            "add": 959,
+            "assert": 644,
+            "cond_select": 2298,
+            "constrain_bits": 667,
+            "declare_pub_input": 31,
+            "less_than": 1617,
+            "load_imm": 52,
+            "mul": 237,
+            "neg": 721,
+            "pi_skip": 3,
+            "private_input": 648,
+            "reconstitute_field": 6,
+            "test_eq": 196
+          }
+        },
+        "st2_pd4": {
+          "zkirSha256": "82c97d1d6bb6c1c991ee0918c73ba6ed2d3cf2aea0c4c13e8f9f7a96eb888cc1",
+          "k": 17,
+          "rows": 109498,
+          "ops": {
+            "total": 8159,
+            "persistent_hash": 16,
+            "add": 960,
+            "assert": 647,
+            "cond_select": 2325,
+            "constrain_bits": 673,
+            "constrain_to_boolean": 4,
+            "declare_pub_input": 31,
+            "less_than": 1618,
+            "load_imm": 56,
+            "mul": 237,
+            "neg": 721,
+            "pi_skip": 3,
+            "private_input": 658,
+            "reconstitute_field": 6,
+            "test_eq": 204
           }
         }
       }
