@@ -86,8 +86,8 @@ function guardEventDataV2(event: GuardEvent): CustomEvent["data"] {
   return { ...event, seq: dec20(event.seq), timestamp: dec20(event.timestamp), enforcedAt: dec20(event.enforcedAt), action };
 }
 
-export function guardEventData(source: GuardEvent): CustomEvent["data"] {
-  const event = snapshotGuardEvent(source);
+// The data of a snapshotted event.
+function dataOf(event: GuardEvent): CustomEvent["data"] {
   if (guardEventVersion(event) === 2) return guardEventDataV2(event);
   const action = event.action.kind === "payment"
     ? { ...event.action, amount: event.action.amount.toString(), timestamp: event.action.timestamp.toString() }
@@ -95,20 +95,30 @@ export function guardEventData(source: GuardEvent): CustomEvent["data"] {
   return { ...event, seq: event.seq.toString(), timestamp: event.timestamp.toString(), enforcedAt: event.enforcedAt.toString(), action };
 }
 
-function customEventFields(event: GuardEvent, visibility: Visibility) {
-  const eventType = guardEventVersion(event) === 2 ? GUARD_EVENT_V2_CUSTOM_KIND : GUARD_EVENT_CUSTOM_KIND;
-  return { kind: "custom" as const, eventType, visibility, data: guardEventData(event) };
+export function guardEventData(source: GuardEvent): CustomEvent["data"] {
+  return dataOf(snapshotGuardEvent(source));
 }
 
-// A v2 guard run is one trace of its mandate's guard events alone, so each event opens from the rolling root the
-// previous one left: the event the run holds before it must be a v2 guard event of the same mandate.
-function requireDedicatedTrace(run: TraceRun, traced: TraceEvent, event: GuardEvent): void {
-  const at = run.events.indexOf(traced);
-  const before = run.events[at - 1];
-  if (at < 0 || (before !== undefined && !(before.kind === "custom" && before.eventType === GUARD_EVENT_V2_CUSTOM_KIND
-    && before.data.mandateCommitment === event.mandateCommitment))) {
-    throw new Error("a v2 guard event goes only to a process trace that holds its mandate's v2 guard events alone");
-  }
+// The trace fields of a snapshotted event: its custom type and its data both follow from the one copy.
+function fieldsOf(event: GuardEvent, visibility: Visibility) {
+  const eventType = guardEventVersion(event) === 2 ? GUARD_EVENT_V2_CUSTOM_KIND : GUARD_EVENT_CUSTOM_KIND;
+  return { kind: "custom" as const, eventType, visibility, data: dataOf(event) };
+}
+
+const DEDICATED_TRACE = "a v2 guard event goes only to a process trace that holds its mandate's v2 guard events alone";
+
+// The v2 guard events processTraceSink recorded, by the trace event each became, with their mandate and guard sequence.
+const recordedV2Events = new WeakMap<TraceEvent, { readonly mandateCommitment: string; readonly seq: bigint }>();
+
+// A v2 guard run is one trace of its mandate's guard events alone, so each event opens from the rolling root the previous
+// one left. The run must hold no event yet, or end with this mandate's v2 guard event that this module recorded, one
+// guard sequence before `event`. Returns that predecessor.
+function dedicatedPredecessor(run: TraceRun, event: GuardEvent): TraceEvent | undefined {
+  const last = run.events.at(-1);
+  if (last === undefined) return undefined;
+  const recorded = recordedV2Events.get(last);
+  if (recorded === undefined || recorded.mandateCommitment !== event.mandateCommitment || recorded.seq + 1n !== event.seq) throw new Error(DEDICATED_TRACE);
+  return last;
 }
 
 // Trace metadata belongs to the containing run; guard times and sequence stay exact in data.
@@ -116,18 +126,28 @@ export function toProcessTraceEvent(
   event: GuardEvent,
   context: Pick<CustomEvent, "id" | "seq" | "timestamp" | "visibility">,
 ): CustomEvent {
-  return { id: context.id, seq: context.seq, timestamp: context.timestamp, ...customEventFields(event, context.visibility) };
+  return { id: context.id, seq: context.seq, timestamp: context.timestamp, ...fieldsOf(snapshotGuardEvent(event), context.visibility) };
 }
 
 // The returned promise settles when the trace holds the event. It reports no log head, so a guard refuses it as its
-// only sink: compose it after a durable log append that returns the head, and use enforceAsync. It rejects a v2 event
-// recorded after any event other than its mandate's previous v2 guard event.
+// only sink: compose it after a durable log append that returns the head, and use enforceAsync. It snapshots the event
+// once. A v2 event is refused before it is appended unless the trace is empty or ends with the same mandate's v2 guard
+// event at the previous guard sequence; if another append lands first, the event is refused and the trace takes no
+// further v2 event.
 export function processTraceSink(run: TraceRun, spanId: string, visibility: Visibility = "private"): (event: GuardEvent) => Promise<TraceEvent> {
-  return event => {
-    const appended = addEvent(run, spanId, customEventFields(event, visibility));
-    if (guardEventVersion(event) !== 2) return appended;
-    return appended.then(traced => {
-      requireDedicatedTrace(run, traced, event);
+  return source => {
+    const event = snapshotGuardEvent(source);
+    if (guardEventVersion(event) !== 2) return addEvent(run, spanId, fieldsOf(event, visibility));
+    let previous: TraceEvent | undefined;
+    try {
+      previous = dedicatedPredecessor(run, event);
+    } catch (refusal) {
+      return Promise.reject(refusal);
+    }
+    return addEvent(run, spanId, fieldsOf(event, visibility)).then(traced => {
+      const at = run.events.indexOf(traced);
+      if (at < 0 || run.events[at - 1] !== previous) throw new Error(DEDICATED_TRACE);
+      recordedV2Events.set(traced, { mandateCommitment: event.mandateCommitment, seq: event.seq });
       return traced;
     });
   };

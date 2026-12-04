@@ -16,7 +16,7 @@ const paymentSinkCheck = 'if (prepared.event.actionKind === "payment" && !sink)'
 const headCheck = "if (!sameGuardLogHead(this.logHead, recorded.head)) {";
 const syncAppend = "      const result: unknown = sink(prepared.event, prepared.previous);";
 const asyncAppend = "      confirmHead(await sink(prepared.event, prepared.previous), prepared.head);";
-const traceVisibility = "...customEventFields(event, context.visibility) };";
+const traceVisibility = "...fieldsOf(snapshotGuardEvent(event), context.visibility) };";
 
 // Semantic mutants from the first review.
 const review = [
@@ -81,7 +81,7 @@ const rereview = [
   ["E06_event_commitment_format_removed", "events.ts", "\n    || typeof event.mandateCommitment !== \"string\" || !/^[0-9a-f]{64}$/.test(event.mandateCommitment)", ""],
   ["E07_event_uint64_removed", "events.ts", "if ([event.seq, event.timestamp, event.enforcedAt].some(value => typeof value !== \"bigint\" || value < 0n || value >= 1n << 64n)", "if (false"],
   ["E08_trace_drops_enforcedAt", "events.ts", "enforcedAt: event.enforcedAt.toString(), action };", "enforcedAt: undefined, action };"],
-  ["E09_event_action_copy_removed", "events.ts", "const event = { ...fields, action: { ...action } };", "const event = { ...fields, action };"],
+  ["E09_event_action_copy_removed", "events.ts", "const event = { ...fields, action: { ...(fields.action as GuardAction) } } as GuardEvent;", "const event = { ...fields, action: fields.action as GuardAction } as GuardEvent;"],
   ["A01_action_unknown_key_removed", "actions.ts", "  if (Reflect.ownKeys(action).some((key) => typeof key !== \"string\" || !keys.includes(key))) {\n    throw new MandateError(\"SCHEMA_UNKNOWN_KEY\", \"unknown action key\");\n  }\n", ""],
   ["A03_zero_amount_allowed", "actions.ts", "  if (action.kind === \"payment\" && action.amount === 0n) {\n    throw new MandateError(\"SCHEMA_BAD_AMOUNT\", \"payment amount must be >= 1\");\n  }\n", ""],
   ["A04_asset_128_bound_removed", "actions.ts", "\n    || (action.kind === \"payment\" && Buffer.byteLength(action.asset, \"utf8\") > 128)) {", ") {"],
@@ -118,8 +118,8 @@ const accounting = [
   ["H15_future_action_time_allowed", "guard.ts", "    if (action.timestamp > enforcedAt) throw new Error(\"action timestamp must not be later than the guard clock\");\n", ""],
   ["H16_evaluate_notBefore_removed", "guard.ts", "    if (action.timestamp < validityWindow.notBefore) return deny(\"MANDATE_NOT_YET_VALID\");\n", ""],
   ["H17_denial_reason_type_unchecked", "events.ts", "typeof reason !== \"string\" || ", ""],
-  ["H18_trace_sink_detached", "events.ts", "    const appended = addEvent(run, spanId, customEventFields(event, visibility));", "    const appended = (void addEvent(run, spanId, customEventFields(event, visibility)), Promise.resolve(undefined as never));"],
-  ["H19_trace_sink_ignores_visibility", "events.ts", "customEventFields(event, visibility));", "customEventFields(event, \"private\"));"],
+  ["H18_trace_sink_detached", "events.ts", "return addEvent(run, spanId, fieldsOf(event, visibility));", "return (void addEvent(run, spanId, fieldsOf(event, visibility)), Promise.resolve(undefined as never));"],
+  ["H19_trace_sink_ignores_visibility", "events.ts", "return addEvent(run, spanId, fieldsOf(event, visibility));", "return addEvent(run, spanId, fieldsOf(event, \"private\"));"],
   ["H20_spend_window_never_resets", "guard.ts", "      if (window !== this.spendWindow) {\n        this.spendWindow = window;\n        this.windowSpent = 0n;\n      }\n", ""],
   ["H21_spend_reported_for_every_window", "guard.ts", "return this.windowIndex(timestamp) === this.spendWindow ? this.windowSpent : 0n;", "return this.windowSpent;"],
   ["H22_snapshot_not_frozen", "events.ts", "  Object.freeze(event.action);\n  return Object.freeze(event);", "  return event;"],
@@ -144,13 +144,13 @@ const appendContract = [
 
 // Outputs the second skeptic review found unpinned (their K numbering), now asserted.
 const skeptic = [
-  ["K02_trace_sink_ignores_spanId", "events.ts", "    const appended = addEvent(run, spanId, customEventFields(event, visibility));", "    const appended = addEvent(run, run.spans[0]!.id, customEventFields(event, visibility));"],
+  ["K02_trace_sink_ignores_spanId", "events.ts", "return addEvent(run, spanId, fieldsOf(event, visibility));", "return addEvent(run, run.spans[0]!.id, fieldsOf(event, visibility));"],
   ["K03_config_error_drops_cause", "guard.ts", "    throw new GuardConfigError(message, { cause });", "    throw new GuardConfigError(message);"],
   ["K05_head_count_bound_exclusive", "log.ts", "count > 1n << 64n", "count >= 1n << 64n"],
   ["K06_denied_payment_without_sink_enforced", "guard.ts", paymentSinkCheck, 'if (prepared.decision.allowed && prepared.event.actionKind === "payment" && !sink)'],
-  ["K07_toProcessTraceEvent_ignores_visibility", "events.ts", traceVisibility, '...customEventFields(event, "private") };'],
+  ["K07_toProcessTraceEvent_ignores_visibility", "events.ts", traceVisibility, '...fieldsOf(snapshotGuardEvent(event), "private") };'],
   ["K11_egress_without_sink_refused", "guard.ts", paymentSinkCheck, "if (!sink)"],
-  ["K14_toProcessTraceEvent_forces_public", "events.ts", traceVisibility, '...customEventFields(event, "public") };'],
+  ["K14_toProcessTraceEvent_forces_public", "events.ts", traceVisibility, '...fieldsOf(snapshotGuardEvent(event), "public") };'],
 ];
 
 // guard.head reports confirmed heads only; confirmation covers every event kind and decision.
@@ -195,9 +195,21 @@ const guardV2 = [
   ["W08_v2_action_digest_domain_unpadded", "actions.ts", "  const domain = new Uint8Array(32);\n  domain.set(new TextEncoder().encode(ACTION_DIGEST_V2_DOMAIN));\n", "  const domain = new TextEncoder().encode(ACTION_DIGEST_V2_DOMAIN);\n"],
   ["W09_default_encoding_v2", "guard.ts", "history, eventVersion = 1 } = config;", "history, eventVersion = 2 } = config;"],
   ["W10_encoding_unchecked", "guard.ts", "    if (eventVersion !== 1 && eventVersion !== 2) throw new GuardConfigError(\"eventVersion must be 1 or 2\");\n", ""],
-  ["W11_dedicated_trace_unchecked", "events.ts", "      requireDedicatedTrace(run, traced, event);\n", ""],
-  ["W12_dedicated_trace_any_mandate", "events.ts", "\n    && before.data.mandateCommitment === event.mandateCommitment", ""],
-  ["W13_dedicated_trace_any_guard_event", "events.ts", "before.eventType === GUARD_EVENT_V2_CUSTOM_KIND", "before.eventType.startsWith(\"orynq.conduct.guard.\")"],
+  ["W11_dedicated_trace_unchecked", "events.ts", "      previous = dedicatedPredecessor(run, event);\n", "      previous = run.events.at(-1);\n"],
+  ["W12_dedicated_trace_any_mandate", "events.ts", "recorded.mandateCommitment !== event.mandateCommitment || ", ""],
+  ["W13_dedicated_trace_any_predecessor", "events.ts", "  if (recorded === undefined || recorded.mandateCommitment", "  if (recorded === undefined) return last;\n  if (recorded.mandateCommitment"],
 ];
 
-export const mutants = [...review, ...rereview, ...accounting, ...appendContract, ...skeptic, ...confirmedHead, ...endorsementControls, ...guardV2];
+// The review of guard event v2: one snapshot per call, the dedicated trace checked before the append against the
+// recorded predecessor and the guard sequence, and the v2 denial shape.
+const guardV2Review = [
+  ["X01_dedicated_trace_sequence_unchecked", "events.ts", " || recorded.seq + 1n !== event.seq", ""],
+  ["X02_dedicated_trace_postcheck_removed", "events.ts", "      if (at < 0 || run.events[at - 1] !== previous) throw new Error(DEDICATED_TRACE);\n", ""],
+  ["X03_dedicated_trace_records_raced_event", "events.ts", "      if (at < 0 || run.events[at - 1] !== previous) throw new Error(DEDICATED_TRACE);\n      recordedV2Events.set(traced, { mandateCommitment: event.mandateCommitment, seq: event.seq });", "      recordedV2Events.set(traced, { mandateCommitment: event.mandateCommitment, seq: event.seq });\n      if (at < 0 || run.events[at - 1] !== previous) throw new Error(DEDICATED_TRACE);"],
+  ["X04_sink_reads_type_twice", "events.ts", "    if (guardEventVersion(event) !== 2) return", "    if (guardEventVersion(snapshotGuardEvent(source)) !== 2) return"],
+  ["X05_trace_event_reads_type_twice", "events.ts", traceVisibility, "...fieldsOf(snapshotGuardEvent(event), context.visibility), data: guardEventData(event) };"],
+  ["X06_v2_denial_rule_unchecked", "events.ts", "if (kind.denial && (typeof reason", "if (kind.denial && kind.version === 1 && (typeof reason"],
+  ["X07_v2_action_may_carry_denial_keys", "events.ts", "if (!kind.denial && DENIAL_KEYS", "if (!kind.denial && kind.version === 1 && DENIAL_KEYS"],
+];
+
+export const mutants = [...review, ...rereview, ...accounting, ...appendContract, ...skeptic, ...confirmedHead, ...endorsementControls, ...guardV2, ...guardV2Review];

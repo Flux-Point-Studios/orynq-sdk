@@ -104,7 +104,9 @@ The guard trusts the history, head and clock its host supplies, and it trusts th
 - the counterparty or destination is its allowlist leaf, the leaf `buildAllowlistRoot` hashes, so a membership proof starts from the event's own value;
 - the action digest is `actionDigestV2Hex(action)`, over the fixed-width fields with the domain `orynq:conduct:guard:action:v2` zero-padded to 32 bytes.
 
-Each type string has one encoding: an event of a v2 type with a v1 action digest, or the reverse, is refused, and a guard restores only from a history of its own version. A v2 guard run is one process trace of its mandate's guard events alone, so every event opens from the rolling root the previous one left: `processTraceSink` rejects a v2 event that the trace records after any event other than the same mandate's previous v2 guard event. The trace event hash is process-trace's own (`poi-trace:event:v1|`), unchanged.
+Each type string has one encoding: an event of a v2 type with a v1 action digest, or the reverse, is refused, and a guard restores only from a history of its own version. `toProcessTraceEvent` and `processTraceSink` copy the event once and derive its custom type, its data and the trace check from that copy.
+
+A v2 guard run is one process trace of its mandate's guard events alone, so every event opens from the rolling root the previous one left. Before it appends a v2 event, `processTraceSink` requires the trace to be empty, or to end with the v2 guard event that a `processTraceSink` recorded for the same mandate at the previous guard sequence; otherwise it rejects and the trace is unchanged. An event appended to the trace by anything else ends the run: every later v2 event is refused, a retry included. If another append lands between the check and the append, the event is refused and the trace takes no further v2 event. The trace event hash is process-trace's own (`poi-trace:event:v1|`), unchanged.
 
 ## Scope
 
