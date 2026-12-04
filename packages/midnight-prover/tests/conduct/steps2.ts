@@ -1,11 +1,13 @@
 import { createHash } from "node:crypto";
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
 import {
-  actionDigestV2Hex, assetDigestHex, mandateCommitment, processTraceSink, type GuardEvent, type MandateV1, type PaymentAction,
+  actionDigestV2Hex, assetDigestHex, mandateCommitment, processTraceSink, type GuardEvent, type PaymentAction,
 } from "@fluxpointstudios/orynq-sdk-conduct";
 import { addSpan, createTrace } from "@fluxpointstudios/orynq-sdk-process-trace";
-import { CLASSES, stepActionDigestV2, stepOpeningV2 } from "../../scripts/conduct/template.mjs";
+import { allowlistRootV2, CLASSES, stepActionDigestV2, stepOpeningV2 } from "../../scripts/conduct/template.mjs";
 import {
-  stepOpeningV2Of, stepWitnessFunctions, type StepOpeningV2, type StepStateV2, type StepWorld, type WitnessRecord,
+  stepOpeningV2Of, stepWitnessFunctions, type MandateAtoms, type PathStep, type StepOpeningV2, type StepStateV2, type StepWorld, type WitnessRecord,
 } from "../../src/conduct/step-opening.js";
 import { MAX_U64 } from "./cases.js";
 import { loadUnit, prepareCheck, runLedger, type PreparedCheck } from "./harness.js";
@@ -20,11 +22,17 @@ export const STEP2_CELL = "conductStep2";
 /** The public fields of the v2 step statement, in the order the ledger cell holds them. */
 export const STEP2_FIELDS = ["prevRollHex", "rollAfter", "atoms", "verdict", "dataSeq", "traceSeq", "stateIn", "stateOut"] as const;
 
-/** The discrimination mutants of the steps2 unit; steps2-mutants.test.ts kills each one. */
+/**
+ * The steps2 mutants that change no judgment. The zero-root check of membership is one: a root is reached only from a
+ * wrapped leaf, a SHA-256 output, so a zero root is reached by no path without a preimage of zero bytes.
+ */
+export const STEPS2_EQUIVALENT_MUTANTS = ["member2_zero_root_unchecked"];
+/** The discrimination mutants of the steps2 unit; steps2-mutants.test.ts kills each one but the equivalent ones. */
 export const STEPS2_MUTANTS = [
   "step2_no_recorded_decision", "step2_verdict_unbound", "step2_no_action_digest_link", "step2_no_commitment_link", "step2_window_index_unbound",
   "step2_asset_unchecked", "step2_member_unchecked", "window2_remainder_unchecked", "allowlist2_inactive_level_free", "allowlist2_direction_ignored",
-  "open2_no_hash_link", "state2_in_unchecked", "state2_salt_unbound", "state2_out_unadvanced",
+  "open2_no_hash_link", "state2_in_unchecked", "state2_salt_unbound", "state2_out_unadvanced", "state2_clock_unchecked", "state2_ts_monotone_dropped",
+  "state2_window_backwards_unchecked", "member2_leaf_unwrapped", "member2_unwrapped_zero_root", ...STEPS2_EQUIVALENT_MUTANTS,
 ];
 
 interface Step2Class { readonly kind: string; readonly lengths: Record<string, number>; readonly depth?: number }
@@ -55,13 +63,26 @@ export const stateReference = (s: StepStateV2): Uint8Array =>
 
 /**
  * The reference for K2: SHA-256 over the zero-padded v2 atoms domain, the mandate commitment C and the atoms, each uint
- * as 8 little-endian bytes and the asset as its domain-separated v2 digest.
+ * as 8 little-endian bytes, the asset as its domain-separated v2 digest, and the v2 roots of the world's lists (whose
+ * tree the Python known answers of allowlist-v2-vectors.json pin), the egress root zero under deny-all.
  */
-export const atomsReference = (m: MandateV1): Uint8Array => sha256(
+export const atomsReference = ({ mandate: m, counterparties, egress }: StepWorld): Uint8Array => sha256(
   padded("orynq:conduct:mandate-atoms:v2"), mandateCommitment(m), le8(m.validityWindow.notBefore), le8(m.validityWindow.notAfter),
   new Uint8Array(Buffer.from(assetDigestHex(m.spendCap.asset), "hex")), le8(m.spendCap.amount), le8(m.spendCap.windowSeconds),
-  Uint8Array.of(Number(m.egressPolicy.mode)), m.counterpartyAllowlistRoot, m.egressPolicy.allowlistRoot,
+  Uint8Array.of(Number(m.egressPolicy.mode)), allowlistRootV2(counterparties), m.egressPolicy.mode === 0n ? new Uint8Array(32) : allowlistRootV2(egress ?? []),
 );
+
+/** A path of two inactive levels: it passes the walked value up unchanged. */
+export const IDLE_PATH: readonly PathStep[] = [0, 1].map(() => ({ active: false, sibRight: false, sib: new Uint8Array(32) }));
+
+/**
+ * The step re-derived with `party` as the event's counterparty or destination digest, under the atoms changed by
+ * `atoms` and with `path`: a prover's claim that `party` is a member.
+ */
+export function withParty(o: StepOpeningV2, party: Uint8Array, atoms: Partial<MandateAtoms>, path: readonly PathStep[], context: Partial<StepOpeningV2["context"]> = {}): StepOpeningV2 {
+  const name = o.kind.startsWith("payment") ? "counterparty" : "destination";
+  return rederivedStep2(o, { segments: { [name]: new TextEncoder().encode(Buffer.from(party).toString("hex")) }, context: { ...context, atoms: { ...o.context.atoms, ...atoms }, path } });
+}
 
 /** The state after a step, by the replay's own rules, computed from the action and the guard's decision. */
 export function advancedState(state: StepStateV2, step: TracedStep, world: StepWorld): StepStateV2 {
@@ -152,3 +173,36 @@ export const checkStep2 = async (o: Presented, unit = STEPS2_UNIT): Promise<unkn
 
 /** "accepted", or the message ZKIR `check` refused the v2 step with. */
 export const checkOutcome2 = (o: Presented, unit = STEPS2_UNIT): Promise<string> => settle(checkStep2(o, unit));
+
+// The v2 tree of the fixture's counterparties, from the Python known answers of fixtures/allowlist-v2-vectors.json.
+interface TreeCase { readonly members: readonly string[]; readonly leaves: Record<string, { v1: string; v2: string }>; readonly root: string }
+const TREES: TreeCase[] = JSON.parse(readFileSync(resolve(import.meta.dirname, "fixtures/allowlist-v2-vectors.json"), "utf8")).cases;
+const hex = (bytes: Uint8Array) => Buffer.from(bytes).toString("hex");
+const fromHex = (text: string) => new Uint8Array(Buffer.from(text, "hex"));
+const ZERO = new Uint8Array(32);
+const caseNamed = (name: string) => STEP_FIXTURE.cases.find(c => c.name === name)!;
+/** The honest v2 opening of a fixture case's step. */
+export const honestV2 = async (name: string, at = 0): Promise<StepOpeningV2> => openingOf((await runCaseV2(caseNamed(name)))[at]!, worldOf(caseNamed(name)));
+// The fixture's counterparties, whose v2 tree has an internal node over the first two wrapped leaves.
+const THREE = TREES.find(t => t.members.join() === "acme,beta,cafe")!;
+const wrapped = [...new Set(THREE.members)].map(m => fromHex(THREE.leaves[m]!.v2)).sort(Buffer.compare);
+const node = sha256(new TextEncoder().encode("orynq:conduct:allowlist:node:v1|"), wrapped[0]!, wrapped[1]!);
+
+/** Each claim that a value which is not a wrapped member leaf is a member, as the step that would carry it. */
+export async function nonLeafClaims(): Promise<(readonly [string, StepOpeningV2])[]> {
+  const payment = await honestV2("cap-exact");
+  const egress = await honestV2("egress allowed");
+  const cumulative = await runCaseV2(caseNamed("cumulative"));
+  const [first] = cumulative;
+  const world = worldOf(caseNamed("cumulative"));
+  const second = openingOf(cumulative[1]!, world);
+  const root = payment.context.atoms.counterpartyRoot;
+  if (hex(root) !== THREE.root) throw new Error("the fixture's counterparty root is not the known v2 root");
+  return [
+    ["an empty counterparty list, a zero party and an idle path", withParty(payment, ZERO, { counterpartyRoot: ZERO }, IDLE_PATH)],
+    ["an empty egress list in allowlist mode, a zero destination and an idle path", withParty(egress, ZERO, { egressRoot: ZERO }, IDLE_PATH)],
+    ["the list's root as the party, with an idle path", withParty(payment, root, {}, IDLE_PATH)],
+    ["an internal node as the party, with the path from that node", withParty(payment, node, {}, [{ active: true, sibRight: true, sib: wrapped[2]! }, IDLE_PATH[0]!])],
+    ["the root as the party of a payment after an honest one, chained from its state", withParty(second, root, {}, IDLE_PATH, { state: openingOf(first!, world).next })],
+  ];
+}

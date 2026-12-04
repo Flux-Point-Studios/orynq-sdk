@@ -1,8 +1,7 @@
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
-import { allowlistLeaf, buildAllowlistRoot } from "@fluxpointstudios/orynq-sdk-conduct";
 import { describe, expect, it } from "vitest";
-import { allowlistPath, classify, classifyV2, eventSegments, renderV2, stepClassV2, stepOpeningV2 } from "../../scripts/conduct/template.mjs";
+import { allowlistPathV2, classify, classifyV2, eventSegments, renderV2, stepClassV2, stepOpeningV2 } from "../../scripts/conduct/template.mjs";
 import { sha256 } from "./openings.js";
 import { initialState, runStep2, STEP2_FIELDS } from "./steps2.js";
 
@@ -83,14 +82,13 @@ describe("classifyV2 holds a v2 event to the v2 classes", () => {
 describe("T-B03 v2: the step circuits disclose the Python rolling root over the known-answer events", () => {
   const atomsFor = (v: Vector, cap: bigint) => {
     const party = v.action.kind === "payment" ? v.action.counterparty! : v.action.destination!;
-    const root = buildAllowlistRoot([party]);
+    const { path, root } = allowlistPathV2([party], party, 2);
     return {
       atoms: {
         notBefore: 0n, notAfter: (1n << 64n) - 1n, assetDigest: new Uint8Array(Buffer.from(JSON.parse(v.canonical).data.action.asset ?? "00".repeat(32), "hex")),
         capAmount: cap, windowSeconds: 3600n, egressMode: 1n, counterpartyRoot: root, egressRoot: root,
       },
-      path: allowlistPath([party], party, 2).path,
-      leaf: allowlistLeaf(party),
+      path,
     };
   };
   const CASES: readonly (readonly [string, bigint, bigint])[] = [

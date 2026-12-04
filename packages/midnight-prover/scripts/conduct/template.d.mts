@@ -64,19 +64,6 @@ export function emitOpenings(): string;
  */
 export function stepClass({ kind, values, lengths }: ClassifiedEvent): string;
 /**
- * The path of `member` through the conduct allowlist tree of `members`, as `depth` levels: an active level holds the
- * sibling and its side, and an inactive one stands for an odd last node promoted unchanged and for the levels above
- * the root. Throws `ALLOWLIST_TOO_DEEP` for a list of more than 2^depth members and `NOT_A_MEMBER` for a party off it.
- * @param {readonly string[]} members
- * @param {string} member
- * @param {number} depth
- * @returns {{ path: PathLevel[], root: Uint8Array }}
- */
-export function allowlistPath(members: readonly string[], member: string, depth: number): {
-    path: PathLevel[];
-    root: Uint8Array;
-};
-/**
  * The witnesses and statement that open `segments` as a step of the class `circuit` after the rolling hash
  * `prevRollHex`, under the mandate atoms, membership path and prior spend of `context`. The segments may hold any
  * bytes: the hash chain, K, the window split and the statement are derived from them as the circuit derives them, and
@@ -128,7 +115,7 @@ export function stepActionDigestV2(circuit: string, segments: Readonly<Record<st
  * @param {Readonly<Record<string, Uint8Array>>} segments
  * @param {string} prevRollHex
  * @param {{ atoms: StepAtoms, path?: readonly PathLevel[], state: StepState, commitment?: Uint8Array, window?: StepWindow }} context
- * @returns {{ witnesses: Record<string, Uint8Array | StepAtoms | StepWindow | StepState | { digest: Uint8Array } | readonly PathLevel[]>, statement: Record<string, Uint8Array | bigint>, next: StepState }}
+ * @returns {{ witnesses: Record<string, Uint8Array | StepAtoms | StepWindow | StepState | readonly PathLevel[]>, statement: Record<string, Uint8Array | bigint>, next: StepState }}
  */
 export function stepOpeningV2(circuit: string, segments: Readonly<Record<string, Uint8Array>>, prevRollHex: string, context: {
     atoms: StepAtoms;
@@ -137,9 +124,7 @@ export function stepOpeningV2(circuit: string, segments: Readonly<Record<string,
     commitment?: Uint8Array;
     window?: StepWindow;
 }): {
-    witnesses: Record<string, Uint8Array | StepAtoms | StepWindow | StepState | {
-        digest: Uint8Array;
-    } | readonly PathLevel[]>;
+    witnesses: Record<string, Uint8Array | StepAtoms | StepWindow | StepState | readonly PathLevel[]>;
     statement: Record<string, Uint8Array | bigint>;
     next: StepState;
 };
@@ -193,6 +178,16 @@ export const uintOfBigEndian: (bytes: Uint8Array) => bigint;
  * @type {(kind: string) => number}
  */
 export const stepVerdict: (kind: string) => number;
+export function allowlistPath(members: readonly string[], member: string, depth: number): {
+    path: PathLevel[];
+    root: Uint8Array;
+};
+export function allowlistLeafV2(leaf: Uint8Array): Uint8Array;
+export function allowlistPathV2(members: readonly string[], member: string, depth: number): {
+    path: PathLevel[];
+    root: Uint8Array;
+};
+export function allowlistRootV2(members: readonly string[]): Uint8Array;
 export function stepActionDigest(circuit: string, segments: Readonly<Record<string, Uint8Array>>): Uint8Array;
 /** The depths the steps unit compiles a pure probe of the path gadget at. */
 export const PATH_PROBE_DEPTHS: number[];

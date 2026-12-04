@@ -564,10 +564,40 @@ const IDLE_LEVEL = () => ({ active: false, sibRight: false, sib: new Uint8Array(
  * @param {number} depth
  * @returns {{ path: PathLevel[], root: Uint8Array }}
  */
-export function allowlistPath(members, member, depth) {
-  let level = [...new Map(members.map(leafOf).map(leaf => [hexOf(leaf), leaf])).values()].sort((a, b) => Buffer.compare(a, b));
+export const allowlistPath = (members, member, depth) => treePath(members.map(leafOf), leafOf(member), depth);
+
+const ALLOWLIST_LEAF_V2_DOMAIN = "orynq:conduct:allowlist-leaf:v2";
+
+/**
+ * The v2 allowlist leaf of a member's v1 leaf: SHA-256 over the zero-padded `orynq:conduct:allowlist-leaf:v2` and the
+ * leaf. A v2 step walks this wrap of the party leaf its event carries, so a value that is no wrap, such as a node, the
+ * root or zero bytes, reaches no root as a member.
+ * @param {Uint8Array} leaf
+ * @returns {Uint8Array}
+ */
+export const allowlistLeafV2 = leaf => sha256(padded32(ALLOWLIST_LEAF_V2_DOMAIN), leaf);
+const leafV2Of = member => allowlistLeafV2(leafOf(member));
+
+/**
+ * The path of `member` through the v2 allowlist tree of `members`: the v1 tree over the members' v2 leaves.
+ * @param {readonly string[]} members
+ * @param {string} member
+ * @param {number} depth
+ * @returns {{ path: PathLevel[], root: Uint8Array }}
+ */
+export const allowlistPathV2 = (members, member, depth) => treePath(members.map(leafV2Of), leafV2Of(member), depth);
+
+/**
+ * The root of the v2 allowlist tree of `members`, 32 zero bytes for an empty list.
+ * @param {readonly string[]} members
+ * @returns {Uint8Array}
+ */
+export const allowlistRootV2 = members => (members.length === 0 ? new Uint8Array(32) : allowlistPathV2(members, members[0], 64).root);
+
+function treePath(leaves, ownLeaf, depth) {
+  let level = [...new Map(leaves.map(leaf => [hexOf(leaf), leaf])).values()].sort((a, b) => Buffer.compare(a, b));
   if (level.length > 2 ** depth) refuse("ALLOWLIST_TOO_DEEP", `a list of ${level.length} members needs more than ${depth} levels`);
-  const own = hexOf(leafOf(member));
+  const own = hexOf(ownLeaf);
   let at = level.findIndex(leaf => hexOf(leaf) === own);
   if (at < 0) refuse("NOT_A_MEMBER", "the allowlist does not hold the party");
   const path = [];
@@ -807,7 +837,6 @@ const STEP2_FIELDS = [
   ["stateIn", "Bytes<32>"], ["stateOut", "Bytes<32>"],
 ];
 const STATE_FIELDS = [["salt", "Bytes<32>"], ["windowIndex", "Uint<64>"], ["spent", "Uint<64>"], ["lastTimestamp", "Uint<64>"], ["lastGuardClock", "Uint<64>"]];
-const LEAF_FIELDS = [["digest", "Bytes<32>"]];
 
 /**
  * The commitment to a replay state: SHA-256 over the zero-padded `orynq:conduct:state:v2`, the run's salt and the window
@@ -855,7 +884,7 @@ export function stepActionDigestV2(circuit, segments) {
  * @param {Readonly<Record<string, Uint8Array>>} segments
  * @param {string} prevRollHex
  * @param {{ atoms: StepAtoms, path?: readonly PathLevel[], state: StepState, commitment?: Uint8Array, window?: StepWindow }} context
- * @returns {{ witnesses: Record<string, Uint8Array | StepAtoms | StepWindow | StepState | { digest: Uint8Array } | readonly PathLevel[]>, statement: Record<string, Uint8Array | bigint>, next: StepState }}
+ * @returns {{ witnesses: Record<string, Uint8Array | StepAtoms | StepWindow | StepState | readonly PathLevel[]>, statement: Record<string, Uint8Array | bigint>, next: StepState }}
  */
 export function stepOpeningV2(circuit, segments, prevRollHex, context) {
   const { kind, depth } = CLASSES.steps2[circuit];
@@ -876,7 +905,7 @@ export function stepOpeningV2(circuit, segments, prevRollHex, context) {
   const partyBytes = hexDecoded(segments[partyOf(kind)]);
   const derived = [
     ["eventHex", eventHex], ["eventBytes", hexDecoded(eventHex)], ...(payment ? [["assetBytes", hexDecoded(segments.asset)]] : []), ["partyBytes", partyBytes],
-    ["actionBytes", hexDecoded(segments.actionDigest)], ["commitment", commitment], ...(depth === undefined ? [] : [["leaf", { digest: partyBytes }]]),
+    ["actionBytes", hexDecoded(segments.actionDigest)], ["commitment", commitment],
     ["atoms", atoms], ["window", window], ...(depth === undefined ? [] : [["path", context.path]]), ["state", state],
   ];
   const witnesses = Object.fromEntries([...Object.entries(segments), ...derived].map(([name, value]) => [`${circuit}_${name}`, value]));
@@ -903,7 +932,6 @@ function stepCircuitV2(id, { kind, lengths, depth }) {
   out.push(`witness ${id}_eventHex(): Vector<64, Uint<8>>;`, `witness ${id}_eventBytes(): Vector<32, Uint<8>>;`);
   for (const [name] of digests) out.push(`witness ${id}_${name}(): Vector<32, Uint<8>>;`);
   out.push(`witness ${id}_commitment(): Vector<32, Uint<8>>;`);
-  if (depth !== undefined) out.push(`witness ${id}_leaf(): PartyLeaf;`);
   out.push(`witness ${id}_atoms(): MandateAtoms;`, `witness ${id}_window(): WindowSplit;`);
   if (depth !== undefined) out.push(`witness ${id}_path(): Vector<${depth}, PathStep>;`);
   out.push(`witness ${id}_state(): StepState;`, "", `export circuit ${id}(s: ConductStep2): [] {`);
@@ -947,11 +975,12 @@ function stepCircuitV2(id, { kind, lengths, depth }) {
   );
   if (payment) body.push(`const assetOk = ${linked("assetBytes", "atoms.assetDigest")};`);
   if (depth !== undefined) {
+    // The walked value is the v2 wrap of the event's own party leaf, and an empty list's zero root holds no member.
+    const root = payment ? "counterpartyRoot" : "egressRoot";
     body.push(
-      `const leaf = ${id}_leaf();`,
-      `assert(${linked("partyBytes", "leaf.digest")}, "party leaf link");`,
+      `const leaf = ${hashOf([{ type: "Bytes<32>", value: `pad(32, ${JSON.stringify(ALLOWLIST_LEAF_V2_DOMAIN)})` }, segment("partyBytes", 32)])};`,
       `const path = ${id}_path();`,
-      `const memberOk = allowlistRoot<${depth}>(leaf.digest, path) == atoms.${payment ? "counterpartyRoot" : "egressRoot"};`,
+      `const memberOk = atoms.${root} != pad(32, "") && allowlistRoot<${depth}>(leaf, path) == atoms.${root};`,
     );
   }
   const member = depth === undefined ? "false" : "memberOk";
@@ -1002,7 +1031,6 @@ export function emitSteps2() {
     ...struct("MandateAtoms", ATOM_FIELDS), "",
     ...struct("WindowSplit", WINDOW_SPLIT_FIELDS), "",
     ...struct("StepState", STATE_FIELDS), "",
-    ...struct("PartyLeaf", LEAF_FIELDS), "",
     "// Twenty decimal digits, zero-padded; the cast to Uint<64> refuses 2^64 and above.",
     "circuit decPad20(ds: Vector<20, Uint<8>>): Uint<64> {",
     "  for (const c of ds) {",

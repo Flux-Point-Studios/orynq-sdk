@@ -123,7 +123,7 @@ const differing = [...new Set(plan.map(({ k }) => k))].filter(k => sha256(readFi
 if (differing.length > 0) refuse(`params ${differing.map(k => `2p${k}`).join(", ")} differ from the installer's pin`);
 
 const { emitBench, benchInput, mandateInput, oneCircuitSource, sampleEventInput, BENCH_INCLUDES } = await import(pathToFileURL(join(pkg, "scripts/conduct/bench.mjs")).href);
-const { allowlistPath, CLASSES, stepActionDigest, stepActionDigestV2, stepOpening, stepOpeningV2, stepVerdict, valueSpecs } = await import(pathToFileURL(join(pkg, "scripts/conduct/template.mjs")).href);
+const { allowlistPath, allowlistPathV2, allowlistRootV2, CLASSES, stepActionDigest, stepActionDigestV2, stepOpening, stepOpeningV2, stepVerdict, valueSpecs } = await import(pathToFileURL(join(pkg, "scripts/conduct/template.mjs")).href);
 const runtime = await import("@midnight-ntwrk/compact-runtime");
 const ledger = await import("@midnightntwrk/ledger-v8");
 const { provingProvider } = await import("@midnightntwrk/zkir-v2");
@@ -237,9 +237,9 @@ async function step2Input(id) {
   const atoms = {
     notBefore: mandate.validityWindow.notBefore, notAfter: mandate.validityWindow.notAfter, assetDigest: Uint8Array.from(Buffer.from(conduct.assetDigestHex(mandate.spendCap.asset), "hex")),
     capAmount: mandate.spendCap.amount, windowSeconds: mandate.spendCap.windowSeconds, egressMode: mandate.egressPolicy.mode,
-    counterpartyRoot: mandate.counterpartyAllowlistRoot, egressRoot: mandate.egressPolicy.allowlistRoot,
+    counterpartyRoot: allowlistRootV2(lists.counterparties), egressRoot: mandate.egressPolicy.mode === 0n ? new Uint8Array(32) : allowlistRootV2(lists.egress),
   };
-  const path = depth === undefined ? {} : { path: allowlistPath(payment ? lists.counterparties : lists.egress, payment ? "acme" : "api1", depth).path };
+  const path = depth === undefined ? {} : { path: allowlistPathV2(payment ? lists.counterparties : lists.egress, payment ? "acme" : "api1", depth).path };
   const state = { salt: Uint8Array.from(createHash("sha256").update("conduct bench salt").digest()), windowIndex: 0n, spent: verdict === 4 ? 5n : 0n, lastTimestamp: 0n, lastGuardClock: 0n };
   const { witnesses, statement } = stepOpeningV2(id, segments, sha256(Buffer.from("conduct bench chain")), { atoms, ...path, state });
   return { witnesses, args: [statement], source: `synthetic in-class ${kind} v2 event under the step mandate of tests/conduct, built by bench/conduct/measure.mjs` };

@@ -5,7 +5,7 @@ import { createHash } from "node:crypto";
 import { assetDigestHex, type GuardAction, type MandateV1 } from "@fluxpointstudios/orynq-sdk-conduct";
 import type { TraceEvent } from "@fluxpointstudios/orynq-sdk-process-trace";
 import {
-  allowlistPath, CLASSES, classify, classifyV2, eventSegments, stepClass, stepClassV2, stepOpening, stepOpeningV2,
+  allowlistPath, allowlistPathV2, allowlistRootV2, CLASSES, classify, classifyV2, eventSegments, stepClass, stepClassV2, stepOpening, stepOpeningV2,
 } from "../../scripts/conduct/template.mjs";
 
 export interface PathStep { readonly active: boolean; readonly sibRight: boolean; readonly sib: Uint8Array }
@@ -34,8 +34,7 @@ export interface StepContextV2 {
   readonly commitment?: Uint8Array;
   readonly window?: WindowSplit;
 }
-export interface PartyLeaf { readonly digest: Uint8Array }
-export type StepWitness = Uint8Array | MandateAtoms | WindowSplit | StepStateV2 | PartyLeaf | readonly PathStep[];
+export type StepWitness = Uint8Array | MandateAtoms | WindowSplit | StepStateV2 | readonly PathStep[];
 export interface StepOpening {
   readonly circuit: string;
   readonly kind: string;
@@ -84,8 +83,14 @@ export function atomsOf(m: MandateV1): MandateAtoms {
   };
 }
 
-/** The atoms of a mandate that K2 commits and a v2 step reads: the asset as its domain-separated v2 digest. */
-export const atomsV2Of = (m: MandateV1): MandateAtoms => ({ ...atomsOf(m), assetDigest: new Uint8Array(Buffer.from(assetDigestHex(m.spendCap.asset), "hex")) });
+/**
+ * The atoms that K2 commits and a v2 step reads for a world: the asset as its domain-separated v2 digest, and the roots
+ * of the v2 allowlist trees of the world's lists (zero for an empty list and for deny-all egress).
+ */
+export const atomsV2Of = ({ mandate, counterparties, egress }: StepWorld): MandateAtoms => ({
+  ...atomsOf(mandate), assetDigest: new Uint8Array(Buffer.from(assetDigestHex(mandate.spendCap.asset), "hex")), counterpartyRoot: allowlistRootV2(counterparties),
+  egressRoot: mandate.egressPolicy.mode === 0n ? new Uint8Array(32) : allowlistRootV2(egress ?? []),
+});
 
 /** The member whose path a step class of `depth` walks, and the list its root commits; undefined where the class reads no path. */
 function membership(depth: number | undefined, action: GuardAction, world: StepWorld): { members: readonly string[]; member: string; depth: number } | undefined {
@@ -113,7 +118,7 @@ export function stepOpeningOf(step: TracedAction, world: StepWorld): StepOpening
 
 /**
  * The v2 step opening of a traced v2 guard event under the state its run held before it: its class by `classifyV2` and
- * `stepClassV2`, the v2 atoms of the world's mandate and the member's path in the world's list. A denial 5 or 7 has no
+ * `stepClassV2`, the v2 atoms of the world and the member's path in the world's v2 tree. A denial 5 or 7 has no
  * class and is refused.
  */
 export function stepOpeningV2Of(step: Omit<TracedAction, "priorSpent">, world: StepWorld, state: StepStateV2): StepOpeningV2 {
@@ -122,7 +127,7 @@ export function stepOpeningV2Of(step: Omit<TracedAction, "priorSpent">, world: S
   const segments = eventSegments(classified);
   const walk = membership((CLASSES.steps2[circuit] as { depth?: number }).depth, step.action, world);
   const context: StepContextV2 = {
-    atoms: atomsV2Of(world.mandate), state, ...(walk === undefined ? {} : { path: allowlistPath(walk.members, walk.member, walk.depth).path }),
+    atoms: atomsV2Of(world), state, ...(walk === undefined ? {} : { path: allowlistPathV2(walk.members, walk.member, walk.depth).path }),
   };
   return { circuit, kind: classified.kind, segments, prevRollHex: step.rollBefore, context, ...stepOpeningV2(circuit, segments, step.rollBefore, context) };
 }

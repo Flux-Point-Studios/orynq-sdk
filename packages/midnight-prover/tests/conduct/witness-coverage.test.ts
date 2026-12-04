@@ -89,13 +89,13 @@ describe("T-C05 every witness an exported conduct circuit requests has a mutatio
   });
 
   // A v2 step's ZKIR takes one private input per segment byte, per byte of the event hash's hex and of its decoded
-  // bytes, and per decoded digest byte (the action digest, the party, the mandate commitment and a payment's asset); 2
-  // for a membership class's leaf (one digest of two field elements); 11 for the atoms, 3 for the window, 4 per path
-  // level, and 6 for the state (the salt's two field elements and four uints).
+  // bytes, and per decoded digest byte (the action digest, the party, the mandate commitment and a payment's asset); 11
+  // for the atoms, 3 for the window, 4 per path level, and 6 for the state (the salt's two field elements and four
+  // uints). The walked leaf is computed from the party bytes, so it takes none.
   it.each(Object.entries(STEP2_CLASSES))("%s: its ZKIR takes exactly the private inputs of its class's witnesses", (circuit, { kind, depth }) => {
     const { witnesses } = all.find(c => c.circuit === circuit)!;
     const segments = Object.entries(witnesses).filter(([name]) => SEGMENT_V2.test(name)).reduce((n, [, value]) => n + (value as Uint8Array).length, 0);
     const digests = kind.startsWith("payment") ? 4 : 3;
-    expect(privateInputs(STEPS2_UNIT, circuit)).toBe(segments + 64 + 32 + 32 * digests + (depth === undefined ? 0 : 2) + 11 + 3 + 4 * (depth ?? 0) + 6);
+    expect(privateInputs(STEPS2_UNIT, circuit)).toBe(segments + 64 + 32 + 32 * digests + 11 + 3 + 4 * (depth ?? 0) + 6);
   });
 });

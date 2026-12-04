@@ -7,7 +7,7 @@ import { allowlistPath } from "../../scripts/conduct/template.mjs";
 import { loadUnit, unitDir } from "./harness.js";
 import type { PathStep, StepOpeningV2, StepStateV2 } from "../../src/conduct/step-opening.js";
 import { checkOutcome, STEP_FIXTURE, stepMutations, stepOutcome, worldOf } from "./steps.js";
-import { openingOf, rederivedStep2, runCaseV2, STEPS2_MUTANTS, STEPS2_UNIT, withClaim2 } from "./steps2.js";
+import { nonLeafClaims, openingOf, rederivedStep2, runCaseV2, STEPS2_EQUIVALENT_MUTANTS, STEPS2_MUTANTS, STEPS2_UNIT, withClaim2 } from "./steps2.js";
 
 const text = (s: string) => new TextEncoder().encode(s);
 
@@ -100,6 +100,21 @@ const FORGERIES: Readonly<Record<string, () => Promise<(readonly [string, StepOp
     const o = await honest("cap-exact");
     return [["an allowed payment whose state is not charged", withClaim2(o, { stateOut: o.statement.stateIn! })]];
   },
+  state2_clock_unchecked: async () => {
+    const o = await honest("cumulative", 1);
+    return [["an action time before the state's", rederivedStep2(o, { context: { state: { ...o.context.state, lastTimestamp: actionTime(o) + 1n } } })]];
+  },
+  // The guard clock still moves forward; only the action time moves back.
+  state2_ts_monotone_dropped: async () => {
+    const o = await honest("cumulative", 1);
+    return [["an action time before the state's, under an earlier guard clock", rederivedStep2(o, { context: { state: { ...o.context.state, lastTimestamp: actionTime(o) + 1n, lastGuardClock: 0n } } })]];
+  },
+  state2_window_backwards_unchecked: async () => {
+    const o = await honest("cumulative", 1);
+    return [["a state in a later spend window, whose spend the step then does not read", rederivedStep2(o, { context: { state: { ...o.context.state, windowIndex: o.context.state.windowIndex + 1n } } })]];
+  },
+  member2_leaf_unwrapped: nonLeafClaims,
+  member2_unwrapped_zero_root: nonLeafClaims,
 };
 
 // The gadget mutants, judged through the steps2 unit's own probe of the path gadget.
@@ -116,12 +131,14 @@ const PROBE_KILLS: Readonly<Record<string, (unit: string) => Promise<string[]>>>
   },
 };
 
+const actionTime = (o: StepOpeningV2) => BigInt(Buffer.from(o.segments.ts!).toString("latin1"));
+
 const MUTANTS: { id: string; file: string; unit?: string; zkir?: boolean }[] = JSON.parse(readFileSync(resolve(import.meta.dirname, "../../circuits/conduct/mutants.json"), "utf8"));
 const ZKIR_MARKED = MUTANTS.filter(m => m.zkir === true && STEPS2_MUTANTS.includes(m.id)).map(m => m.id);
 
 describe("the steps2 discrimination mutants are killed, with the compiled unit as the control in the same test", () => {
   it("names a kill for exactly the steps2 mutants in mutants.json", () => {
-    expect([...Object.keys(FORGERIES), ...Object.keys(PROBE_KILLS)].sort()).toEqual([...STEPS2_MUTANTS].sort());
+    expect([...Object.keys(FORGERIES), ...Object.keys(PROBE_KILLS), ...STEPS2_EQUIVALENT_MUTANTS].sort()).toEqual([...STEPS2_MUTANTS].sort());
     expect(MUTANTS.filter(m => m.file === "steps2.generated.compact" || m.unit === "steps2").map(m => m.id).sort()).toEqual([...STEPS2_MUTANTS].sort());
   });
 
@@ -145,6 +162,15 @@ describe("the steps2 discrimination mutants are killed, with the compiled unit a
     }
     expect(accepted, `mutant ${id} survived at ZKIR`).not.toEqual([]);
   }, 600_000);
+
+  // The kill rules' own control: an equivalent mutant judges every honest step and every forgery as the unit does.
+  it.each(STEPS2_EQUIVALENT_MUTANTS)("%s survives: the honest steps are accepted and every non-leaf membership claim refused, as by the unit", async id => {
+    const judged = async (unit: string) => Promise.all([await honest("cap-exact"), await honest("egress allowed"), ...(await nonLeafClaims()).map(([, o]) => o)]
+      .map(o => stepOutcome(o, unit)));
+    const control = await judged(STEPS2_UNIT);
+    expect(control.slice(0, 2)).toEqual(["accepted", "accepted"]);
+    expect(await judged(`mutants/${id}`)).toEqual(control);
+  });
 
   it("mock-compiles exactly the marked steps2 mutants: the recorded decision and the three state commitment checks", () => {
     expect(ZKIR_MARKED.sort()).toEqual(["state2_in_unchecked", "state2_out_unadvanced", "state2_salt_unbound", "step2_no_recorded_decision"]);

@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import { assetDigestHex, MandateGuard, MemoryGuardLog, type PaymentAction } from "@fluxpointstudios/orynq-sdk-conduct";
 import { updateRollingHash } from "@fluxpointstudios/orynq-sdk-process-trace";
 import { describe, expect, it } from "vitest";
+import { allowlistRootV2 } from "../../scripts/conduct/template.mjs";
 import { MAX_U64 } from "./cases.js";
 import { fieldVariants, latin1 } from "./openings.js";
 import { chain, type RollStatement } from "./statement-checker.js";
@@ -22,7 +23,7 @@ async function productStatement(step: TracedStepV2, world: StepWorld): Promise<R
   const roll = await updateRollingHash({ currentHash: step.rollBefore, itemCount: 0 }, step.event.hash!);
   expect(roll.currentHash).toBe(step.rollAfter);
   return {
-    prevRollHex: latin1(step.rollBefore), rollAfter: new Uint8Array(Buffer.from(roll.currentHash, "hex")), atoms: atomsReference(world.mandate),
+    prevRollHex: latin1(step.rollBefore), rollAfter: new Uint8Array(Buffer.from(roll.currentHash, "hex")), atoms: atomsReference(world),
     verdict: BigInt(step.verdict), dataSeq: step.guardEvent.seq, traceSeq: BigInt(step.event.seq),
     stateIn: stateReference(step.state), stateOut: stateReference(advancedState(step.state, step, world)),
   };
@@ -67,12 +68,15 @@ describe("T-C03 v2: every step of the guard sequences, as v2 events in a dedicat
     }
   });
 
-  it("the v2 atoms of a mandate read its asset as the domain-separated v2 digest, never the v1 SHA-256", () => {
-    const { mandate } = worldOf(CASES[0]!);
-    const atoms = atomsV2Of(mandate);
+  it("the v2 atoms of a world read its asset as the domain-separated v2 digest and its lists as v2 roots, never the v1 ones", () => {
+    const world = worldOf(CASES[0]!);
+    const { mandate } = world;
+    const atoms = atomsV2Of(world);
     expect(Buffer.from(atoms.assetDigest).toString("hex")).toBe(assetDigestHex(mandate.spendCap.asset));
     expect(Buffer.from(atoms.assetDigest).equals(createHash("sha256").update(mandate.spendCap.asset).digest())).toBe(false);
-    expect([atoms.counterpartyRoot, atoms.egressRoot]).toEqual([mandate.counterpartyAllowlistRoot, mandate.egressPolicy.allowlistRoot]);
+    expect([atoms.counterpartyRoot, atoms.egressRoot]).toEqual([allowlistRootV2(world.counterparties), allowlistRootV2(world.egress!)]);
+    expect(Buffer.from(atoms.counterpartyRoot).equals(Buffer.from(mandate.counterpartyAllowlistRoot))).toBe(false);
+    expect(atomsV2Of(worldOf(CASES.find(c => c.name === "deny-all")!)).egressRoot).toEqual(new Uint8Array(32));
   });
 });
 
@@ -119,7 +123,7 @@ describe("T-C04 v2: every public field and every witness of a v2 step is bound",
       for (const variant of fieldVariants(field, opening.statement[field]!)) await attempt(`${field} = ${String(variant)}`, { [field]: variant });
     }
     const { spendCap } = world.mandate;
-    await attempt("K2 of another mandate", { atoms: atomsReference({ ...world.mandate, spendCap: { ...spendCap, amount: spendCap.amount ^ 1n } }) });
+    await attempt("K2 of another mandate", { atoms: atomsReference({ ...world, mandate: { ...world.mandate, spendCap: { ...spendCap, amount: spendCap.amount ^ 1n } } }) });
     await attempt("the state commitment under another salt", { stateIn: stateReference({ ...opening.context.state, salt: Uint8Array.from(SALT, b => b ^ 1) }) });
     // A denial in the window and at the clocks of the state it opens writes that state back; any other step moves it.
     const unmoved = Buffer.from(opening.statement.stateIn as Uint8Array).equals(Buffer.from(opening.statement.stateOut as Uint8Array));

@@ -43,10 +43,6 @@ export struct StepState {
   lastGuardClock: Uint<64>
 }
 
-export struct PartyLeaf {
-  digest: Bytes<32>
-}
-
 // Twenty decimal digits, zero-padded; the cast to Uint<64> refuses 2^64 and above.
 circuit decPad20(ds: Vector<20, Uint<8>>): Uint<64> {
   for (const c of ds) {
@@ -77,7 +73,6 @@ witness st2_pa_assetBytes(): Vector<32, Uint<8>>;
 witness st2_pa_partyBytes(): Vector<32, Uint<8>>;
 witness st2_pa_actionBytes(): Vector<32, Uint<8>>;
 witness st2_pa_commitment(): Vector<32, Uint<8>>;
-witness st2_pa_leaf(): PartyLeaf;
 witness st2_pa_atoms(): MandateAtoms;
 witness st2_pa_window(): WindowSplit;
 witness st2_pa_path(): Vector<2, PathStep>;
@@ -125,10 +120,9 @@ export circuit st2_pa(s: ConductStep2): [] {
   const window = st2_pa_window();
   windowOf(tsValue, enforcedAtValue, atoms.windowSeconds, window.q, window.r, window.rClock);
   const assetOk = persistentHash<[Vector<32, Uint<8>>]>([assetBytes]) == persistentHash<[Bytes<32>]>([atoms.assetDigest]);
-  const leaf = st2_pa_leaf();
-  assert(persistentHash<[Vector<32, Uint<8>>]>([partyBytes]) == persistentHash<[Bytes<32>]>([leaf.digest]), "party leaf link");
+  const leaf = persistentHash<[Bytes<32>, Vector<32, Uint<8>>]>([pad(32, "orynq:conduct:allowlist-leaf:v2"), partyBytes]);
   const path = st2_pa_path();
-  const memberOk = allowlistRoot<2>(leaf.digest, path) == atoms.counterpartyRoot;
+  const memberOk = atoms.counterpartyRoot != pad(32, "") && allowlistRoot<2>(leaf, path) == atoms.counterpartyRoot;
   const state = st2_pa_state();
   assert(stateOf(state.salt, state.windowIndex, state.spent, state.lastTimestamp, state.lastGuardClock) == s.stateIn, "state opening");
   assert(tsValue >= state.lastTimestamp && enforcedAtValue >= state.lastGuardClock, "clock moved backwards");
@@ -391,7 +385,6 @@ witness st2_pd4_assetBytes(): Vector<32, Uint<8>>;
 witness st2_pd4_partyBytes(): Vector<32, Uint<8>>;
 witness st2_pd4_actionBytes(): Vector<32, Uint<8>>;
 witness st2_pd4_commitment(): Vector<32, Uint<8>>;
-witness st2_pd4_leaf(): PartyLeaf;
 witness st2_pd4_atoms(): MandateAtoms;
 witness st2_pd4_window(): WindowSplit;
 witness st2_pd4_path(): Vector<2, PathStep>;
@@ -439,10 +432,9 @@ export circuit st2_pd4(s: ConductStep2): [] {
   const window = st2_pd4_window();
   windowOf(tsValue, enforcedAtValue, atoms.windowSeconds, window.q, window.r, window.rClock);
   const assetOk = persistentHash<[Vector<32, Uint<8>>]>([assetBytes]) == persistentHash<[Bytes<32>]>([atoms.assetDigest]);
-  const leaf = st2_pd4_leaf();
-  assert(persistentHash<[Vector<32, Uint<8>>]>([partyBytes]) == persistentHash<[Bytes<32>]>([leaf.digest]), "party leaf link");
+  const leaf = persistentHash<[Bytes<32>, Vector<32, Uint<8>>]>([pad(32, "orynq:conduct:allowlist-leaf:v2"), partyBytes]);
   const path = st2_pd4_path();
-  const memberOk = allowlistRoot<2>(leaf.digest, path) == atoms.counterpartyRoot;
+  const memberOk = atoms.counterpartyRoot != pad(32, "") && allowlistRoot<2>(leaf, path) == atoms.counterpartyRoot;
   const state = st2_pd4_state();
   assert(stateOf(state.salt, state.windowIndex, state.spent, state.lastTimestamp, state.lastGuardClock) == s.stateIn, "state opening");
   assert(tsValue >= state.lastTimestamp && enforcedAtValue >= state.lastGuardClock, "clock moved backwards");
@@ -471,7 +463,6 @@ witness st2_ea_eventBytes(): Vector<32, Uint<8>>;
 witness st2_ea_partyBytes(): Vector<32, Uint<8>>;
 witness st2_ea_actionBytes(): Vector<32, Uint<8>>;
 witness st2_ea_commitment(): Vector<32, Uint<8>>;
-witness st2_ea_leaf(): PartyLeaf;
 witness st2_ea_atoms(): MandateAtoms;
 witness st2_ea_window(): WindowSplit;
 witness st2_ea_path(): Vector<2, PathStep>;
@@ -512,10 +503,9 @@ export circuit st2_ea(s: ConductStep2): [] {
   assert(persistentHash<[Bytes<32>, Vector<32, Uint<8>>, Uint<64>, Uint<64>, Bytes<32>, Uint<64>, Uint<64>, Uint<8>, Bytes<32>, Bytes<32>]>([pad(32, "orynq:conduct:mandate-atoms:v2"), commitment, atoms.notBefore, atoms.notAfter, atoms.assetDigest, atoms.capAmount, atoms.windowSeconds, atoms.egressMode, atoms.counterpartyRoot, atoms.egressRoot]) == s.atoms, "mandate atoms mismatch");
   const window = st2_ea_window();
   windowOf(tsValue, enforcedAtValue, atoms.windowSeconds, window.q, window.r, window.rClock);
-  const leaf = st2_ea_leaf();
-  assert(persistentHash<[Vector<32, Uint<8>>]>([partyBytes]) == persistentHash<[Bytes<32>]>([leaf.digest]), "party leaf link");
+  const leaf = persistentHash<[Bytes<32>, Vector<32, Uint<8>>]>([pad(32, "orynq:conduct:allowlist-leaf:v2"), partyBytes]);
   const path = st2_ea_path();
-  const memberOk = allowlistRoot<2>(leaf.digest, path) == atoms.egressRoot;
+  const memberOk = atoms.egressRoot != pad(32, "") && allowlistRoot<2>(leaf, path) == atoms.egressRoot;
   const state = st2_ea_state();
   assert(stateOf(state.salt, state.windowIndex, state.spent, state.lastTimestamp, state.lastGuardClock) == s.stateIn, "state opening");
   assert(tsValue >= state.lastTimestamp && enforcedAtValue >= state.lastGuardClock, "clock moved backwards");
