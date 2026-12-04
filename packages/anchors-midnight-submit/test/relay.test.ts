@@ -185,6 +185,7 @@ describe("credentialRelay", () => {
     const endpoints = { operator: "test", indexer: "http://127.0.0.1:1/api/v0", indexerWs: "ws://127.0.0.1:1/api/v0/ws", node: "http://127.0.0.1:1/rpc", headers: { project_id: SECRET } };
     for (const timeoutMs of [-1, 0, Number.NaN, Number.POSITIVE_INFINITY, 1.5, 2 ** 31, 2 ** 32]) {
       await expect(credentialRelay(endpoints, timeoutMs)).rejects.toThrow(RangeError);
+      await expect(credentialRelay({ ...endpoints, headers: {} }, timeoutMs)).rejects.toThrow(RangeError);
     }
     for (const timeoutMs of [1, 2 ** 31 - 1]) {
       const relay = await credentialRelay(endpoints, timeoutMs);
