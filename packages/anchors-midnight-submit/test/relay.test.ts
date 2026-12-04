@@ -1,7 +1,7 @@
 import { afterAll, describe, expect, it } from "vitest";
-import { createServer, type IncomingHttpHeaders } from "node:http";
+import { createServer, type IncomingHttpHeaders, type RequestListener } from "node:http";
 import { connect, type AddressInfo } from "node:net";
-import { credentialRelay } from "../src/relay.js";
+import { credentialRelay, RELAY_MAX_BODY_BYTES, RELAY_TIMEOUT_MS } from "../src/relay.js";
 
 const SECRET = "projectSecretValue0123456789";
 
@@ -59,6 +59,22 @@ async function relayed() {
   return { up, relay };
 }
 
+// A relay in front of an upstream that answers every request with `handler`.
+async function relayedTo(handler: RequestListener, timeoutMs?: number) {
+  const server = createServer(handler);
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  closers.push(() => new Promise<void>((resolve) => { server.closeAllConnections(); server.close(() => resolve()); }));
+  const base = `127.0.0.1:${(server.address() as AddressInfo).port}`;
+  const relay = await credentialRelay({ operator: "test", indexer: `http://${base}/api/v0`, indexerWs: `ws://${base}/api/v0/ws`, node: `http://${base}/rpc`, headers: { project_id: SECRET } }, timeoutMs);
+  closers.push(() => relay.close());
+  return relay;
+}
+
+// The relay's answer to a POST of `body`, as "<status> <text>", or "closed" when the connection ends without one.
+const ask = (relay: { indexerHttpUrl: string }, body: RequestInit["body"] = "{}") =>
+  fetch(relay.indexerHttpUrl, { method: "POST", body, signal: AbortSignal.timeout(10_000) })
+    .then(async (res) => `${res.status} ${await res.text()}`, (error: Error) => (error.name === "TimeoutError" ? "hung" : "closed"));
+
 describe("credentialRelay", () => {
   it("hands out loopback URLs that carry no credential", async () => {
     const { relay } = await relayed();
@@ -81,12 +97,7 @@ describe("credentialRelay", () => {
   it("follows no redirect, so the credential never reaches another origin", async () => {
     const elsewhere = await upstream();
     closers.push(elsewhere.close);
-    const redirecting = createServer((_, res) => res.writeHead(307, { location: `http://${elsewhere.base}/stolen` }).end());
-    await new Promise<void>((resolve) => redirecting.listen(0, "127.0.0.1", resolve));
-    closers.push(() => new Promise<void>((resolve) => { redirecting.closeAllConnections(); redirecting.close(() => resolve()); }));
-    const base = `127.0.0.1:${(redirecting.address() as AddressInfo).port}`;
-    const relay = await credentialRelay({ operator: "test", indexer: `http://${base}/api/v0`, indexerWs: `ws://${base}/api/v0/ws`, node: `http://${base}/rpc`, headers: { project_id: SECRET } });
-    closers.push(() => relay.close());
+    const relay = await relayedTo((_, res) => res.writeHead(307, { location: `http://${elsewhere.base}/stolen` }).end());
     const res = await fetch(relay.indexerHttpUrl, { method: "POST", headers: { "content-type": "application/json" }, body: "{}" });
     expect(res.status).toBe(502);
     expect(await res.text()).not.toContain(SECRET);
@@ -94,24 +105,17 @@ describe("credentialRelay", () => {
   });
 
   it("survives an upstream that resets partway through its answer, answering 502 or closing the client", async () => {
-    const resetting = createServer((_, res) => {
+    const relay = await relayedTo((_, res) => {
       res.writeHead(200, { "content-type": "application/json" });
       res.write('{"data":');
       setTimeout(() => res.socket?.destroy(), 20);
     });
-    await new Promise<void>((resolve) => resetting.listen(0, "127.0.0.1", resolve));
-    closers.push(() => new Promise<void>((resolve) => { resetting.closeAllConnections(); resetting.close(() => resolve()); }));
-    const base = `127.0.0.1:${(resetting.address() as AddressInfo).port}`;
-    const relay = await credentialRelay({ operator: "test", indexer: `http://${base}/api/v0`, indexerWs: `ws://${base}/api/v0/ws`, node: `http://${base}/rpc`, headers: { project_id: SECRET } });
-    closers.push(() => relay.close());
     const uncaught: unknown[] = [];
     const record = (error: unknown) => uncaught.push(error);
     process.on("uncaughtException", record);
     try {
-      const ask = () => fetch(relay.indexerHttpUrl, { method: "POST", body: "{}", signal: AbortSignal.timeout(10_000) })
-        .then(async (res) => `${res.status} ${await res.text()}`, (error: Error) => (error.name === "TimeoutError" ? "hung" : "closed"));
       for (let i = 0; i < 2; i++) {
-        const outcome = await ask();
+        const outcome = await ask(relay);
         expect(outcome === "closed" || outcome.startsWith("502 test indexer unreachable")).toBe(true);
         expect(outcome).not.toContain(SECRET);
       }
@@ -119,6 +123,49 @@ describe("credentialRelay", () => {
       expect(uncaught).toEqual([]);
     } finally {
       process.off("uncaughtException", record);
+    }
+  });
+
+  it("forwards a request body of exactly 64 MiB and refuses one byte more with a 413, forwarding none of it", async () => {
+    expect(RELAY_MAX_BODY_BYTES).toBe(64 * 1024 * 1024);
+    let forwarded = 0;
+    const sizes: number[] = [];
+    const relay = await relayedTo((req, res) => {
+      forwarded += 1;
+      let size = 0;
+      req.on("data", (c: Buffer) => (size += c.length));
+      req.on("end", () => { sizes.push(size); res.writeHead(200).end("{}"); });
+    });
+    expect(await ask(relay, new Uint8Array(RELAY_MAX_BODY_BYTES))).toBe("200 {}");
+    expect(sizes).toEqual([RELAY_MAX_BODY_BYTES]);
+    expect(await ask(relay, new Uint8Array(RELAY_MAX_BODY_BYTES + 1))).toBe(`413 request body exceeds ${RELAY_MAX_BODY_BYTES} bytes`);
+    expect(forwarded).toBe(1);
+    expect(await ask(relay)).toBe("200 {}");
+  });
+
+  it("relays an answer of exactly 64 MiB and refuses one byte more with a 502, relaying none of it", async () => {
+    let size = RELAY_MAX_BODY_BYTES;
+    const relay = await relayedTo((_, res) => {
+      res.writeHead(200, { "content-type": "application/octet-stream" });
+      const chunk = Buffer.alloc(1024 * 1024, 0x61);
+      for (let sent = 0; sent < size; sent += chunk.length) res.write(chunk.subarray(0, Math.min(chunk.length, size - sent)));
+      res.end();
+    });
+    const whole = await fetch(relay.indexerHttpUrl, { method: "POST", body: "{}" });
+    expect(whole.status).toBe(200);
+    expect((await whole.arrayBuffer()).byteLength).toBe(RELAY_MAX_BODY_BYTES);
+    size += 1;
+    expect(await ask(relay)).toBe(`502 test indexer answer exceeds ${RELAY_MAX_BODY_BYTES} bytes`);
+  });
+
+  it("answers 502 when the upstream sends no answer, or stops partway through one, within the timeout", async () => {
+    expect(RELAY_TIMEOUT_MS).toBe(60_000);
+    const silent = await relayedTo(() => undefined, 300);
+    const stalled = await relayedTo((_, res) => { res.writeHead(200, { "content-type": "application/json" }); res.write('{"data":'); }, 300);
+    for (const relay of [silent, stalled]) {
+      const started = Date.now();
+      expect(await ask(relay)).toBe("502 test indexer unreachable: TimeoutError");
+      expect(Date.now() - started).toBeLessThan(5_000);
     }
   });
 

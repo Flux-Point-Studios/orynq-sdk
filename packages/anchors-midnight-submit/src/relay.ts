@@ -16,11 +16,35 @@ const HOP_BY_HOP = new Set(["host", "connection", "keep-alive", "proxy-connectio
 const forwardable = (headers: IncomingMessage["headers"]) =>
   Object.fromEntries(Object.entries(headers).filter(([name, v]) => !HOP_BY_HOP.has(name) && typeof v === "string") as Array<[string, string]>);
 
+/** The largest indexer request or answer body the relay carries. */
+export const RELAY_MAX_BODY_BYTES = 64 * 1024 * 1024;
+/** How long the relay waits for an indexer's whole answer by default. */
+export const RELAY_TIMEOUT_MS = 60_000;
+
+// A stream's bytes, or undefined once they pass RELAY_MAX_BODY_BYTES, when the rest is cancelled unread.
+async function bounded(stream: ReadableStream<Uint8Array> | null): Promise<Buffer | undefined> {
+  if (stream === null) return Buffer.alloc(0);
+  const reader = stream.getReader();
+  const chunks: Uint8Array[] = [];
+  let size = 0;
+  for (let read = await reader.read(); !read.done; read = await reader.read()) {
+    size += read.value.length;
+    if (size > RELAY_MAX_BODY_BYTES) {
+      await reader.cancel();
+      return undefined;
+    }
+    chunks.push(read.value);
+  }
+  return Buffer.concat(chunks);
+}
+
 // The wallet SDK's indexer clients take a bare URL and echo it into their errors, so a
 // credential cannot ride in the URL. This loopback relay adds the source's credential headers
 // to every indexer query and WebSocket upgrade instead; its URLs carry only a random path
-// prefix, which keeps other local accounts from borrowing the credential while it runs.
-export async function credentialRelay(endpoints: SourceEndpoints): Promise<WalletTransport> {
+// prefix, which keeps other local accounts from borrowing the credential while it runs. It
+// carries request and answer bodies of at most RELAY_MAX_BODY_BYTES, and answers 502 when an
+// indexer's whole answer takes longer than `timeoutMs`.
+export async function credentialRelay(endpoints: SourceEndpoints, timeoutMs = RELAY_TIMEOUT_MS): Promise<WalletTransport> {
   if (Object.keys(endpoints.headers).length === 0) {
     return { indexerHttpUrl: endpoints.indexer, indexerWsUrl: endpoints.indexerWs, secrets: [], close: async () => undefined };
   }
@@ -32,19 +56,26 @@ export async function credentialRelay(endpoints: SourceEndpoints): Promise<Walle
   const server = createServer((req, res) => {
     if (req.url !== http) return void res.writeHead(404).end();
     const chunks: Buffer[] = [];
-    req.on("data", (c: Buffer) => chunks.push(c));
+    let size = 0;
+    req.on("data", (c: Buffer) => {
+      size += c.length;
+      if (size <= RELAY_MAX_BODY_BYTES) chunks.push(c);
+    });
     req.on("end", () => {
+      if (size > RELAY_MAX_BODY_BYTES) return void res.writeHead(413).end(`request body exceeds ${RELAY_MAX_BODY_BYTES} bytes`);
       // A redirect would carry the credential headers to wherever it points: none is followed.
       fetch(endpoints.indexer, {
         method: req.method ?? "POST",
         redirect: "error",
+        signal: AbortSignal.timeout(timeoutMs),
         headers: { ...forwardable(req.headers), ...endpoints.headers },
         ...(req.method === "GET" || req.method === "HEAD" ? {} : { body: Buffer.concat(chunks) }),
       })
         .then(async (upstream) => {
           // The whole answer is read before any of it is relayed, so an upstream that fails partway
           // through still gets a 502 rather than a second set of headers.
-          const body = Buffer.from(await upstream.arrayBuffer());
+          const body = await bounded(upstream.body);
+          if (body === undefined) return void res.writeHead(502).end(`${endpoints.operator} indexer answer exceeds ${RELAY_MAX_BODY_BYTES} bytes`);
           res.writeHead(upstream.status, { "content-type": upstream.headers.get("content-type") ?? "application/json" }).end(body);
         })
         .catch((error: Error) => {
