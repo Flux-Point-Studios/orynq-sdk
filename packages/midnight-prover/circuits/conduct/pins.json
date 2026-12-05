@@ -9,7 +9,7 @@
   "sources": {
     "circuits/conduct/classes.json": "c14ee234de1a08281cd280cadfc99ad88cb751d12ac9c8135a942defe124487f",
     "circuits/conduct/gadgets.compact": "4e3c4857455a0475fe0368de46453172872aba6daf64ab05adeb6f29152dd23f",
-    "circuits/conduct/mutants.json": "f9f8aeab4861e15f3ec41ce77e4a4459de33f0a56dc0e3f1a991f7448725a4bb",
+    "circuits/conduct/mutants.json": "98e4205988a34117a382caa8f956c0977907b27a15ef87f3757aba732dfc8cd6",
     "circuits/conduct/openings.generated.compact": "194cce237e9e0eac2e3797c089565c5de73c3ee358fd7f3da7e87a2cd770ce1a",
     "circuits/conduct/predicate.compact": "b83ec16fbb500bfa9537c7b6930c44489826c772284f7953a922d1abd7e9b2c0",
     "circuits/conduct/reference/poac_verdict_core.compact": "189fc0ac6f6d36f85591d82e1b470478ee5df6be6a580cd97462673a12b29605",
@@ -18,7 +18,8 @@
     "circuits/conduct/templates/guard-event-v1.json": "48537eb87fc8d870896e0dec4b5dfade90f3067c51bee186239d2bfbe83c07ee",
     "circuits/conduct/templates/guard-event-v2.json": "010a30aee166dd9a31f53534ef247304d602bfe1089ca6b4d394142ee7c8b9ea",
     "circuits/conduct/verdict_core.compact": "bb063e92994397f84757161f4c36c94a1088945b60f40d97bf163e10b76593d1",
-    "onchain/conduct-v1/state.compact": "9fd37c54f28ab038da603c833935cb263fa734019af5536027fb7174cc1c3348"
+    "onchain/conduct-v1/state.compact": "9fd37c54f28ab038da603c833935cb263fa734019af5536027fb7174cc1c3348",
+    "onchain/conduct-v2/state.compact": "bfd1d343b5bd175db12bb6d14ac71d172e0d11b5694f7ec822d27640de96efbe"
   },
   "units": {
     "predicate": {
@@ -812,6 +813,265 @@
             "test_eq": 224
           },
           "bzkirSha256": "345476bc158db73c7a06dbfe9aaee0da643b19725b1fbe7d0bb266cd939a1712"
+        }
+      }
+    },
+    "replay2": {
+      "generatedSha256": "372d1564d130ad25e2ef8aa867ff092d4fa5ba9546fd6f046ed5b125b7476f60",
+      "files": {
+        "compiler/contract-info.json": "a68e2868214f68164fcdc4947c8a94e112b8b0a48e76da631ad0e0e69d288e13",
+        "contract/index.js": "92c3fb73548f8a9776a06bbc1b240e015d241978011c2bc0f12009307f6e2a88"
+      },
+      "circuits": {
+        "m2_step": {
+          "zkirSha256": "1cfd29051e6d305f565b50b96d1e86c1ffd9042c3156fa2abade7ed3a138b607",
+          "k": 17,
+          "rows": 70937,
+          "ops": {
+            "total": 1293,
+            "persistent_hash": 4,
+            "assert": 67,
+            "cond_select": 340,
+            "constrain_bits": 207,
+            "copy": 4,
+            "declare_pub_input": 22,
+            "less_than": 216,
+            "load_imm": 52,
+            "pi_skip": 6,
+            "private_input": 203,
+            "public_input": 2,
+            "reconstitute_field": 120,
+            "test_eq": 50
+          },
+          "bzkirSha256": "2dbbb35572dc162516a927090b5beaf5920f061d6cb64c47af76094dad1fe512"
+        },
+        "st2_ea": {
+          "zkirSha256": "a6f1ab05744ba4abf36c095843d79b86ccc70b683fa6e8e9f16399e38e152d4e",
+          "k": 18,
+          "rows": 135045,
+          "ops": {
+            "total": 8087,
+            "persistent_hash": 14,
+            "add": 923,
+            "assert": 632,
+            "cond_select": 2299,
+            "constrain_bits": 560,
+            "constrain_to_boolean": 4,
+            "declare_pub_input": 180,
+            "div_mod_power_of_two": 91,
+            "less_than": 1578,
+            "load_imm": 57,
+            "mul": 218,
+            "neg": 701,
+            "pi_skip": 53,
+            "private_input": 540,
+            "public_input": 14,
+            "reconstitute_field": 6,
+            "test_eq": 217
+          },
+          "bzkirSha256": "e0f0bf54cb432a482d5d5ebc9d4729455977629dbd125c583ae249885335d52c"
+        },
+        "st2_ed1": {
+          "zkirSha256": "b62232b338631d15fde9415c95a109ec1b3804b629db468062181283d356e5a6",
+          "k": 17,
+          "rows": 124615,
+          "ops": {
+            "total": 8032,
+            "persistent_hash": 11,
+            "add": 923,
+            "assert": 630,
+            "cond_select": 2274,
+            "constrain_bits": 556,
+            "declare_pub_input": 180,
+            "div_mod_power_of_two": 91,
+            "less_than": 1578,
+            "load_imm": 56,
+            "mul": 218,
+            "neg": 701,
+            "pi_skip": 53,
+            "private_input": 532,
+            "public_input": 14,
+            "reconstitute_field": 6,
+            "test_eq": 209
+          },
+          "bzkirSha256": "c2547ae5ebf8f01b953db595ffab6f4546b0e89c34c2ae3b3dac139c9058dbe4"
+        },
+        "st2_ed2": {
+          "zkirSha256": "8e6333db295d1180a0003671c88e830bd38bcfc7d5b4317e0b7806fc0bb759d0",
+          "k": 17,
+          "rows": 124617,
+          "ops": {
+            "total": 8032,
+            "persistent_hash": 11,
+            "add": 923,
+            "assert": 630,
+            "cond_select": 2274,
+            "constrain_bits": 556,
+            "declare_pub_input": 180,
+            "div_mod_power_of_two": 91,
+            "less_than": 1578,
+            "load_imm": 56,
+            "mul": 218,
+            "neg": 701,
+            "pi_skip": 53,
+            "private_input": 532,
+            "public_input": 14,
+            "reconstitute_field": 6,
+            "test_eq": 209
+          },
+          "bzkirSha256": "4a1d0cf334902c6111859ff380b16d4ccf61291413ff36fe7253c585ebd26391"
+        },
+        "st2_ed6": {
+          "zkirSha256": "8da3a555108bf70f8fdd420bc822713247d3d2a8b365707bfa620c183b81cd96",
+          "k": 17,
+          "rows": 124605,
+          "ops": {
+            "total": 8032,
+            "persistent_hash": 11,
+            "add": 923,
+            "assert": 630,
+            "cond_select": 2274,
+            "constrain_bits": 556,
+            "declare_pub_input": 180,
+            "div_mod_power_of_two": 91,
+            "less_than": 1578,
+            "load_imm": 56,
+            "mul": 218,
+            "neg": 701,
+            "pi_skip": 53,
+            "private_input": 532,
+            "public_input": 14,
+            "reconstitute_field": 6,
+            "test_eq": 209
+          },
+          "bzkirSha256": "b26db0fb20cee3309af71097041698c49aa8166cbdfd261868ff27c788faa3c4"
+        },
+        "st2_pa": {
+          "zkirSha256": "c2ab5bfa660d0ec21792eb51bc4b5481488cd95d5468f51f5406d575a1f171c8",
+          "k": 18,
+          "rows": 147977,
+          "ops": {
+            "total": 9610,
+            "persistent_hash": 16,
+            "add": 1123,
+            "assert": 750,
+            "cond_select": 2732,
+            "constrain_bits": 678,
+            "constrain_to_boolean": 4,
+            "declare_pub_input": 180,
+            "div_mod_power_of_two": 91,
+            "less_than": 1876,
+            "load_imm": 62,
+            "mul": 269,
+            "neg": 849,
+            "pi_skip": 53,
+            "private_input": 656,
+            "public_input": 14,
+            "reconstitute_field": 6,
+            "test_eq": 251
+          },
+          "bzkirSha256": "4a5702aa54ba1c17c5e1db8e2073f4fdb6d4c956141ee8f9dd4d2be0643feece"
+        },
+        "st2_pd1": {
+          "zkirSha256": "928cdaccf5198dbb37813235a9b0fe35924fb74e5d9f78bd63cabd4c1e0096ad",
+          "k": 18,
+          "rows": 137432,
+          "ops": {
+            "total": 9545,
+            "persistent_hash": 13,
+            "add": 1122,
+            "assert": 748,
+            "cond_select": 2701,
+            "constrain_bits": 673,
+            "declare_pub_input": 180,
+            "div_mod_power_of_two": 91,
+            "less_than": 1875,
+            "load_imm": 60,
+            "mul": 269,
+            "neg": 849,
+            "pi_skip": 53,
+            "private_input": 648,
+            "public_input": 14,
+            "reconstitute_field": 6,
+            "test_eq": 243
+          },
+          "bzkirSha256": "eaca4e884d66b54fe8befd96d68ba99deb96b1148e4178ca12e27b3a310d9303"
+        },
+        "st2_pd2": {
+          "zkirSha256": "8dadf378ee0660a87310db5850bd7208df700fd3e471b49c8654fa52c2f33ff5",
+          "k": 18,
+          "rows": 137434,
+          "ops": {
+            "total": 9545,
+            "persistent_hash": 13,
+            "add": 1122,
+            "assert": 748,
+            "cond_select": 2701,
+            "constrain_bits": 673,
+            "declare_pub_input": 180,
+            "div_mod_power_of_two": 91,
+            "less_than": 1875,
+            "load_imm": 60,
+            "mul": 269,
+            "neg": 849,
+            "pi_skip": 53,
+            "private_input": 648,
+            "public_input": 14,
+            "reconstitute_field": 6,
+            "test_eq": 243
+          },
+          "bzkirSha256": "35533dbd4dbc725f1b36684c902590f8b03067ce0103c773e54941a77a9da203"
+        },
+        "st2_pd3": {
+          "zkirSha256": "41926672ef23575efaba4df90f11f1fdeb3414b25f1a8331492154b6c1437bdb",
+          "k": 18,
+          "rows": 137421,
+          "ops": {
+            "total": 9545,
+            "persistent_hash": 13,
+            "add": 1122,
+            "assert": 748,
+            "cond_select": 2701,
+            "constrain_bits": 673,
+            "declare_pub_input": 180,
+            "div_mod_power_of_two": 91,
+            "less_than": 1875,
+            "load_imm": 60,
+            "mul": 269,
+            "neg": 849,
+            "pi_skip": 53,
+            "private_input": 648,
+            "public_input": 14,
+            "reconstitute_field": 6,
+            "test_eq": 243
+          },
+          "bzkirSha256": "ca10ac836b331201a26920d804cd5045c7b6ed6562a599f355925274565092cf"
+        },
+        "st2_pd4": {
+          "zkirSha256": "e05a1499e14833aee94bc57de51f08b1a979c4efb27c618f56d4295ebfde8884",
+          "k": 18,
+          "rows": 149863,
+          "ops": {
+            "total": 9612,
+            "persistent_hash": 16,
+            "add": 1123,
+            "assert": 750,
+            "cond_select": 2732,
+            "constrain_bits": 677,
+            "constrain_to_boolean": 4,
+            "declare_pub_input": 180,
+            "div_mod_power_of_two": 91,
+            "less_than": 1876,
+            "load_imm": 65,
+            "mul": 269,
+            "neg": 849,
+            "pi_skip": 53,
+            "private_input": 656,
+            "public_input": 14,
+            "reconstitute_field": 6,
+            "test_eq": 251
+          },
+          "bzkirSha256": "471e23a29f4fb3418273229a267b3156d9442d370586f95dbc31a913bcb467b2"
         }
       }
     }

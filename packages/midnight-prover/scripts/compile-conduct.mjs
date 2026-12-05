@@ -1,5 +1,5 @@
 // Compiles the conduct circuits into the gitignored conduct-managed/ and pins their deterministic outputs.
-//   node scripts/compile-conduct.mjs --write|--check [--units predicate,openings,steps,steps2,replay,mutants,reference]
+//   node scripts/compile-conduct.mjs --write|--check [--units predicate,openings,steps,steps2,replay,replay2,mutants,reference]
 //   node scripts/compile-conduct.mjs --write|--check --units bench[:group][,bench:group...]
 // Build-order rule: node builtins and scripts/conduct only, so the script runs from the files the npm package ships,
 // with no workspace build. The bench groups are opt-in: they read bench/conduct, which the package does not ship, and
@@ -11,14 +11,14 @@ import { availableParallelism, tmpdir } from "node:os";
 import { dirname, join, relative, resolve } from "node:path";
 import { isDeepStrictEqual, promisify } from "node:util";
 import { fileURLToPath } from "node:url";
-import { emitOpenings, emitReplayV1, emitSteps, emitSteps2 } from "./conduct/template.mjs";
+import { emitOpenings, emitReplayV1, emitReplayV2, emitSteps, emitSteps2 } from "./conduct/template.mjs";
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const circuits = join(root, "circuits/conduct");
 const reference = join(circuits, "reference");
 const managed = join(root, "conduct-managed");
 const pinsFile = join(circuits, "pins.json");
-const UNITS = ["predicate", "openings", "steps", "steps2", "replay", "mutants", "reference"];
+const UNITS = ["predicate", "openings", "steps", "steps2", "replay", "replay2", "mutants", "reference"];
 // The sources each compiled unit is built from, its entry first.
 const UNIT_SOURCES = {
   predicate: ["predicate.compact", "verdict_core.compact"],
@@ -26,14 +26,17 @@ const UNIT_SOURCES = {
   steps: ["steps.generated.compact", "gadgets.compact", "verdict_core.compact"],
   steps2: ["steps2.generated.compact", "gadgets.compact", "verdict_core.compact"],
   replay: ["replay.compact", "gadgets.compact", "verdict_core.compact", "state.compact"],
+  replay2: ["replay2.compact", "gadgets.compact", "verdict_core.compact", "state2.compact"],
 };
 // The replay's generated files a keyed build of it must reproduce byte for byte.
 const REPLAY_FILES = ["compiler/contract-info.json", "contract/index.js"];
 // The generated entry of each unit that has one.
 const GENERATED = { openings: emitOpenings, steps: emitSteps, steps2: emitSteps2 };
-// A unit source's text. The replay entry is generated at build time and not committed, and the replay's state is the
-// on-chain contract's.
-const sourceText = name => (name === "replay.compact" ? emitReplayV1() : readFile(name === "state.compact" ? join(root, "onchain/conduct-v1/state.compact") : join(circuits, name), "utf8"));
+// A unit source's text. The replay entries are generated at build time and not committed, and each replay's state is
+// its on-chain contract's.
+const REPLAY_ENTRIES = { "replay.compact": emitReplayV1, "replay2.compact": emitReplayV2 };
+const REPLAY_STATES = { "state.compact": "onchain/conduct-v1/state.compact", "state2.compact": "onchain/conduct-v2/state.compact" };
+const sourceText = name => (Object.hasOwn(REPLAY_ENTRIES, name) ? REPLAY_ENTRIES[name]() : readFile(Object.hasOwn(REPLAY_STATES, name) ? join(root, REPLAY_STATES[name]) : join(circuits, name), "utf8"));
 const BENCH = "bench";
 
 const usage = `usage: compile-conduct.mjs --write|--check [--units ${UNITS.join(",")} | --units ${BENCH}[:group],...]`;
@@ -85,7 +88,7 @@ for (const { id, file, find, unit, zkir: marked } of mutants) {
 
 const sha256 = bytes => createHash("sha256").update(bytes).digest("hex");
 const sourcePaths = (await readdir(circuits, { recursive: true })).filter(name => /^(?!pins\.json$).*\.(compact|json)$/.test(name)).map(name => `circuits/conduct/${name}`);
-sourcePaths.push("onchain/conduct-v1/state.compact");
+sourcePaths.push(...Object.values(REPLAY_STATES));
 const sources = {};
 for (const path of sourcePaths.sort()) sources[path] = sha256(await readFile(join(root, path)));
 
@@ -220,21 +223,24 @@ async function pinnedUnit(unit) {
   return { pureExportInvariant: true, circuits: circuitPins };
 }
 
+async function replayUnit(unit, emit) {
+  const out = join(managed, unit);
+  await rm(out, { recursive: true, force: true });
+  await compileEdited(unit, undefined, text => text, join(out, "source"), out);
+  // A keyed build runs its generated contract JS and proves with its binary IR, so both are pinned beside the ZKIR.
+  const circuitPins = await mockCompile(out);
+  for (const [name, pin] of Object.entries(circuitPins)) pin.bzkirSha256 = sha256(await readFile(join(out, "zkir", `${name}.bzkir`)));
+  const files = Object.fromEntries(await settled(REPLAY_FILES.map(async file => [file, sha256(await readFile(join(out, file)))])));
+  return { generatedSha256: sha256(emit()), files, circuits: circuitPins };
+}
+
 const build = {
   predicate: () => pinnedUnit("predicate"),
   openings: () => pinnedUnit("openings"),
   steps: () => pinnedUnit("steps"),
   steps2: () => pinnedUnit("steps2"),
-  async replay() {
-    const out = join(managed, "replay");
-    await rm(out, { recursive: true, force: true });
-    await compileEdited("replay", undefined, text => text, join(out, "source"), out);
-    // A keyed build runs its generated contract JS and proves with its binary IR, so both are pinned beside the ZKIR.
-    const circuitPins = await mockCompile(out);
-    for (const [name, pin] of Object.entries(circuitPins)) pin.bzkirSha256 = sha256(await readFile(join(out, "zkir", `${name}.bzkir`)));
-    const files = Object.fromEntries(await settled(REPLAY_FILES.map(async file => [file, sha256(await readFile(join(out, file)))])));
-    return { generatedSha256: sha256(emitReplayV1()), files, circuits: circuitPins };
-  },
+  replay: () => replayUnit("replay", emitReplayV1),
+  replay2: () => replayUnit("replay2", emitReplayV2),
   async mutants() {
     await rm(join(managed, "mutants"), { recursive: true, force: true });
     // A mutant keeps its edited sources in source/, which its source map names and the structure audit reads. The

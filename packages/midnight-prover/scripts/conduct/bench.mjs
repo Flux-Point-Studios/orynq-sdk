@@ -5,7 +5,7 @@
 // Build-order rule: node builtins and template.mjs only.
 import { createHash } from "node:crypto";
 import {
-  allowlistPath, CLASSES, emitOpenings, emitSteps, emitSteps2, eventOpening, mandateClass, mandateOpening, mandateSegments, stepActionDigest, valueSpecs,
+  allowlistPath, CLASSES, emitOpenings, emitReplayV2, emitSteps, emitSteps2, eventOpening, mandateClass, mandateOpening, mandateSegments, stepActionDigest, valueSpecs,
 } from "./template.mjs";
 
 /** The committed sources a bench group includes beside its generated file. */
@@ -45,11 +45,12 @@ const NOTE = "// Generated from bench/conduct/bench.json by scripts/compile-cond
 const generatedNote = /^\/\/ Generated[^\n]*\n/;
 const benchPreamble = text => preamble(text).replace(generatedNote, NOTE);
 
-const GENERATORS = { openings: emitOpenings, steps: emitSteps, steps2: emitSteps2 };
+const GENERATORS = { openings: emitOpenings, steps: emitSteps, steps2: emitSteps2, replay2: emitReplayV2 };
 /**
- * The source of a contract that holds one class of the openings, steps or steps2 unit alone, written by the unit's own
- * generator: its declarations and that class. A measurement run keys it and requires its ZKIR to equal the unit's.
- * @param {"openings" | "steps" | "steps2"} unit
+ * The source of a contract that holds one class of the openings, steps, steps2 or replay2 unit alone, written by the
+ * unit's own generator: its declarations (for replay2, with the included contract state) and that class. A measurement
+ * run keys it and requires its ZKIR to equal the unit's.
+ * @param {"openings" | "steps" | "steps2" | "replay2"} unit
  * @param {string} id
  * @returns {string}
  */

@@ -18,7 +18,7 @@ const shipped: string[] = JSON.parse(readFileSync(join(pkg, "package.json"), "ut
 // The copy holds only paths the npm tarball ships, so the script reads nothing a published package lacks.
 function packageCopy(): string {
   const root = mkdtempSync(join(scratch, "pkg-"));
-  for (const path of ["scripts/compile-conduct.mjs", "scripts/conduct", "circuits/conduct", "onchain/conduct-v1"]) {
+  for (const path of ["scripts/compile-conduct.mjs", "scripts/conduct", "circuits/conduct", "onchain/conduct-v1", "onchain/conduct-v2"]) {
     expect(shipped.some(entry => path === entry || path.startsWith(`${entry}/`)), `${path} ships in the npm tarball`).toBe(true);
     cpSync(join(pkg, path), join(root, path), { recursive: true });
   }
@@ -48,6 +48,7 @@ function predicateCopy(): string {
     delete pins.units.steps;
     delete pins.units.steps2;
     delete pins.units.replay;
+    delete pins.units.replay2;
   });
   return root;
 }
@@ -116,7 +117,7 @@ describe("compile-conduct refusals", () => {
   ])("rejects %s with the usage text", (_label, args) => {
     const result = compile(packageCopy(), args);
     expect(result.status).not.toBe(0);
-    expect(result.stderr).toContain("usage: compile-conduct.mjs --write|--check [--units predicate,openings,steps,steps2,replay,mutants,reference | --units bench[:group],...]");
+    expect(result.stderr).toContain("usage: compile-conduct.mjs --write|--check [--units predicate,openings,steps,steps2,replay,replay2,mutants,reference | --units bench[:group],...]");
   });
 
   it("rejects an unknown unit", () => {

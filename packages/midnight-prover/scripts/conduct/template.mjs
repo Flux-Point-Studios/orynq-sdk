@@ -917,7 +917,7 @@ export function stepOpeningV2(circuit, segments, prevRollHex, context) {
 const linked = (vector, bytes) => `persistentHash<[Vector<32, Uint<8>>]>([${vector}]) == persistentHash<[Bytes<32>]>([${bytes}])`;
 const STATE_ARGS = STATE_FIELDS.map(([name, type]) => `${name}: ${type}`).join(", ");
 
-function stepCircuitV2(id, { kind, lengths, depth }) {
+function stepCircuitV2(id, { kind, lengths, depth }, replay = false) {
   const action = actionOf(kind);
   const payment = action === "payment";
   const verdict = stepVerdict(kind);
@@ -934,7 +934,7 @@ function stepCircuitV2(id, { kind, lengths, depth }) {
   out.push(`witness ${id}_commitment(): Vector<32, Uint<8>>;`);
   out.push(`witness ${id}_atoms(): MandateAtoms;`, `witness ${id}_window(): WindowSplit;`);
   if (depth !== undefined) out.push(`witness ${id}_path(): Vector<${depth}, PathStep>;`);
-  out.push(`witness ${id}_state(): StepState;`, "", `export circuit ${id}(s: ConductStep2): [] {`);
+  out.push(`witness ${id}_state(): StepState;`, "", `export circuit ${id}(s: ConductStep2${replay ? ", link: ReplayLink2" : ""}): [] {`);
   const body = [];
   for (const name of specs.keys()) body.push(`const ${name} = ${id}_${name}();`);
   const preimage = KINDS_V2[kind].flatMap(s => (s.c === undefined ? [segment(s.v, width(s.v))] : constant([...utf8(s.c)])));
@@ -999,7 +999,7 @@ function stepCircuitV2(id, { kind, lengths, depth }) {
     'assert(verdict == s.verdict, "verdict mismatch");',
     `assert(verdict == ${verdict}, "recorded decision");`,
     `assert(stateOf(state.salt, window.q, ${spent}, tsValue, enforcedAtValue) == s.stateOut, "state advance");`,
-    "conductStep2 = disclose(s);",
+    replay ? "advance2(s, link, enforcedAtValue, state);" : "conductStep2 = disclose(s);",
   );
   out.push(...body.map(line => `  ${line}`), "}", "");
   return out;
@@ -1017,36 +1017,162 @@ const STEP2_PROBES = [
  * gadgets.
  * @returns {string}
  */
+// The declarations and helper circuits every v2 step reads: the statement and witness structs, the 20-digit decimal
+// gadget and the state commitment. The steps unit discloses its statement to a ledger cell of its own.
+const steps2Declarations = (statementCell) => [
+  ...struct("ConductStep2", STEP2_FIELDS), ...(statementCell ? ["export ledger conductStep2: ConductStep2;"] : []), "",
+  ...struct("MandateAtoms", ATOM_FIELDS), "",
+  ...struct("WindowSplit", WINDOW_SPLIT_FIELDS), "",
+  ...struct("StepState", STATE_FIELDS), "",
+  "// Twenty decimal digits, zero-padded; the cast to Uint<64> refuses 2^64 and above.",
+  "circuit decPad20(ds: Vector<20, Uint<8>>): Uint<64> {",
+  "  for (const c of ds) {",
+  '    assert(c >= 48 && c <= 57, "decimal digit");',
+  "  }",
+  "  return fold((acc, c) => acc * 10 + (c as Field) - 48, 0 as Field, ds) as Uint<64>;",
+  "}",
+  "",
+  `circuit stateOf(${STATE_ARGS}): Bytes<32> {`,
+  `  return ${hashOf([{ type: "Bytes<32>", value: `pad(32, ${JSON.stringify(STATE_V2_DOMAIN)})` }, ...STATE_FIELDS.map(([name, type]) => ({ type, value: name }))])};`,
+  "}",
+  "",
+];
+const HEADER2 = [
+  "pragma language_version 0.23;",
+  "import CompactStandardLibrary;",
+  'include "gadgets";',
+  "import ConductGadgets;",
+  'include "verdict_core";',
+  "import ConductVerdict prefix CV_;",
+  "",
+];
+
 export function emitSteps2() {
   const out = [
     "// Generated from templates/guard-event-v2.json and classes.json by scripts/compile-conduct.mjs --write.",
-    "pragma language_version 0.23;",
-    "import CompactStandardLibrary;",
-    'include "gadgets";',
-    "import ConductGadgets;",
-    'include "verdict_core";',
-    "import ConductVerdict prefix CV_;",
-    "",
-    ...struct("ConductStep2", STEP2_FIELDS), "export ledger conductStep2: ConductStep2;", "",
-    ...struct("MandateAtoms", ATOM_FIELDS), "",
-    ...struct("WindowSplit", WINDOW_SPLIT_FIELDS), "",
-    ...struct("StepState", STATE_FIELDS), "",
-    "// Twenty decimal digits, zero-padded; the cast to Uint<64> refuses 2^64 and above.",
-    "circuit decPad20(ds: Vector<20, Uint<8>>): Uint<64> {",
-    "  for (const c of ds) {",
-    '    assert(c >= 48 && c <= 57, "decimal digit");',
-    "  }",
-    "  return fold((acc, c) => acc * 10 + (c as Field) - 48, 0 as Field, ds) as Uint<64>;",
-    "}",
-    "",
-    `circuit stateOf(${STATE_ARGS}): Bytes<32> {`,
-    `  return ${hashOf([{ type: "Bytes<32>", value: `pad(32, ${JSON.stringify(STATE_V2_DOMAIN)})` }, ...STATE_FIELDS.map(([name, type]) => ({ type, value: name }))])};`,
-    "}",
-    "",
+    ...HEADER2,
+    ...steps2Declarations(true),
   ];
   for (const [id, stepClassOf] of Object.entries(CLASSES.steps2)) out.push(...stepCircuitV2(id, stepClassOf));
   for (const [name, parameters, returns, call] of STEP2_PROBES) out.push(`export pure circuit ${name}(${parameters}): ${returns} {`, `  return ${call};`, "}", "");
   return out.join("\n");
+}
+
+const MANDATE_V2_DOMAIN = "orynq:conduct:mandate:v2|";
+const ASSET_DIGEST_DOMAIN = "orynq:conduct:asset:v1|";
+const TARGETS_V2_DOMAIN = "orynq:conduct:replay-targets:v2";
+// A v2 mandate's two v2 roots, each beside the v1 root it must be zero exactly when.
+const MANDATE_V2_ROOTS = [["counterpartyRootV2", "counterpartyRoot"], ["egressRootV2", "egressRoot"]];
+
+/**
+ * The statement and witnesses that open a v2 mandate in the mandate class `circuit`: C2 over the CBOR the segments render
+ * to and the two v2 roots, and K2 over C and the atoms read from the same bytes, the asset as its v2 digest.
+ * @param {string} circuit
+ * @param {Readonly<Record<string, Uint8Array>>} segments
+ * @param {{ counterpartyRootV2: Uint8Array, egressRootV2: Uint8Array }} roots
+ * @returns {{ witnesses: Record<string, Uint8Array>, statement: { commitment: Uint8Array, atoms: Uint8Array } }}
+ */
+export function mandateOpeningV2(circuit, segments, roots) {
+  const lengths = CLASSES.openings.mandates[circuit];
+  const cbor = concat(mandateParts(lengths).map(part => (part.c === undefined ? segments[part.v] : part.c)));
+  const uint = name => (lengths[name] === 0 ? BigInt(segments[name][0]) : uintOfBigEndian(segments[name]));
+  const commitment = sha256(utf8(MANDATE_V2_DOMAIN), cbor, roots.counterpartyRootV2, roots.egressRootV2);
+  const atoms = sha256(padded32(ATOMS_V2_DOMAIN), sha256(utf8(MANDATE_DOMAIN), cbor), le8(uint("notBefore")), le8(uint("notAfter")),
+    sha256(utf8(ASSET_DIGEST_DOMAIN), Uint8Array.from(textHead(segments.asset.length)), segments.asset), le8(uint("capAmount")), le8(uint("windowSeconds")),
+    segments.egressMode, roots.counterpartyRootV2, roots.egressRootV2);
+  const named = { ...segments, ...roots };
+  return { witnesses: Object.fromEntries(Object.entries(named).map(([name, bytes]) => [`${circuit}_${name}`, bytes])), statement: { commitment, atoms } };
+}
+
+/**
+ * The name of the v2 opening of the mandate class `circuit`.
+ * @type {(circuit: string) => string}
+ */
+export const mandateCircuitV2Name = circuit => circuit.replace(/^m_/, "m2_");
+
+// The v2 opening of a mandate class: C2 and K2 from the mandate's bytes and v2 roots, the v1 opening's value rules, and
+// each v2 root zero exactly when its v1 root is. In the replay it seals K2 under the C2 the checkpoint names.
+function mandateCircuitV2(id, lengths) {
+  const width = field => field.bytes ?? (field.text === "did" ? lengths[field.v] - DID_PREFIX.length : field.text === undefined ? Math.max(lengths[field.v], 1) : lengths[field.v]);
+  const widths = Object.fromEntries(MANDATE_FIELDS.map(field => [field.v, width(field)]));
+  const uints = MANDATE_FIELDS.filter(field => field.uint).map(field => field.v);
+  const value = field => (lengths[field] === 0 ? `cborHeadValue(${field}[0])` : `cborUint<${lengths[field]}>(${field})`);
+  const preimage = domain => merged([{ c: [...utf8(domain)] }, ...mandateParts(lengths)])
+    .flatMap(part => (part.c === undefined ? [segment(part.v, widths[part.v])] : constant(part.c)));
+  const roots = MANDATE_V2_ROOTS.map(([name]) => segment(name, 32));
+  const atoms = [
+    { type: "Bytes<32>", value: `pad(32, ${JSON.stringify(ATOMS_V2_DOMAIN)})` }, { type: "Bytes<32>", value: "commitment" },
+    { type: "Uint<64>", value: "notBeforeValue" }, { type: "Uint<64>", value: "notAfterValue" },
+    { type: "Bytes<32>", value: hashOf([...constant([...utf8(ASSET_DIGEST_DOMAIN), ...textHead(widths.asset)]), segment("asset", widths.asset)]) },
+    { type: "Uint<64>", value: "capAmountValue" }, { type: "Uint<64>", value: "windowSecondsValue" }, { type: "Uint<8>", value: "egressMode[0]" },
+    ...roots,
+  ];
+  return [
+    ...MANDATE_FIELDS.map(field => `witness ${id}_${field.v}(): Vector<${widths[field.v]}, Uint<8>>;`),
+    ...MANDATE_V2_ROOTS.map(([name]) => `witness ${id}_${name}(): Vector<32, Uint<8>>;`),
+    "",
+    `export circuit ${id}(s: MandateOpening2): [] {`,
+    ...MANDATE_FIELDS.map(field => `  const ${field.v} = ${id}_${field.v}();`),
+    ...MANDATE_V2_ROOTS.map(([name]) => `  const ${name} = ${id}_${name}();`),
+    `  const commitment = ${hashOf(preimage(MANDATE_DOMAIN))};`,
+    `  assert(${hashOf([...preimage(MANDATE_V2_DOMAIN), ...roots])} == s.commitment, "mandate v2 commitment opening");`,
+    ...uints.map(field => `  const ${field}Value = ${value(field)};`),
+    `  assert(${hashOf(atoms)} == s.atoms, "mandate v2 atoms opening");`,
+    ...MANDATE_V2_ROOTS.map(([v2, v1]) => `  assert(((${v2} as Bytes<32>) == pad(32, "")) == ((${v1} as Bytes<32>) == pad(32, "")), "v2 root zero apart from its v1 root");`),
+    `  base58<${widths.principalDid}>(principalDid);`,
+    `  base58<${widths.agentDid}>(agentDid);`,
+    `  asciiPrint<${widths.asset}>(asset);`,
+    '  assert(windowSecondsValue >= 1, "mandate window");',
+    '  assert(egressMode[0] <= 1, "egress mode");',
+    "  for (const b of egressRoot) {",
+    '    assert(egressMode[0] == 1 || b == 0, "deny-all egress root");',
+    "  }",
+    '  assert(notBeforeValue < notAfterValue, "mandate validity window");',
+    `  utf8Any<${widths.committeeId}>(committeeId);`,
+    '  assert(thresholdValue >= 1 && thresholdValue <= committeeSizeValue, "mandate disclosure threshold");',
+    "  openMandate2(s);",
+    "}",
+    "",
+  ];
+}
+
+/**
+ * The step classes the v2 replay compiles: every steps2 class.
+ * @type {readonly string[]}
+ */
+export const REPLAY_V2_STEPS = Object.freeze(Object.keys(CLASSES.steps2));
+/**
+ * The mandate classes whose v2 opening the v2 replay compiles.
+ * @type {readonly string[]}
+ */
+export const REPLAY_V2_MANDATES = Object.freeze(["m_step"]);
+
+/**
+ * The hash chain that commits a v2 checkpoint's target roots in order: link n is 32 zero bytes and link i is SHA-256 of
+ * `orynq:conduct:replay-targets:v2` zero-padded to 32 bytes, target i and link i + 1. The constructor seals link 0 (the
+ * head); step i states link i + 1 (its `rest`), and the step whose rest is zero completes the checkpoint.
+ * @param {readonly Uint8Array[]} targets
+ * @returns {{ head: Uint8Array, rests: Uint8Array[] }}
+ */
+export function targetChainV2(targets) {
+  const links = [new Uint8Array(32)];
+  for (const target of [...targets].reverse()) links.unshift(sha256(padded32(TARGETS_V2_DOMAIN), target, links[0]));
+  return { head: links[0], rests: links.slice(1) };
+}
+
+/**
+ * The v2 replay contract: the sealed checkpoint state, the v2 mandate opening and every v2 step class in replay form.
+ * @returns {string}
+ */
+export function emitReplayV2() {
+  return [
+    ...HEADER2,
+    ...steps2Declarations(false),
+    'include "state2";',
+    "",
+    ...REPLAY_V2_MANDATES.flatMap(id => mandateCircuitV2(mandateCircuitV2Name(id), CLASSES.openings.mandates[id])),
+    ...REPLAY_V2_STEPS.flatMap(id => stepCircuitV2(id, CLASSES.steps2[id], true)),
+  ].join("\n");
 }
 
 // A mandate DID is did:key:z and 8 to 256 base58 characters.

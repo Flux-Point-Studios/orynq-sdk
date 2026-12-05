@@ -161,12 +161,24 @@ export interface PreparedCheck {
   check(): Promise<Record<string, unknown>>;
 }
 
-function preparedCheck(unit: string, name: string, module: UnitModule, state: ledger.ContractState, address: string, data: ProofData, stateful = false): PreparedCheck {
+/**
+ * The block times of a stateful check: the one the prover's run and its transcript's partition see, and the one the
+ * ledger runs the transcript at.
+ */
+export interface CheckTimes { readonly prover: bigint; readonly ledger: bigint }
+
+// A query context at block time `time`, or as constructed where none is given.
+function atTime(context: ledger.QueryContext, time: bigint | undefined): ledger.QueryContext {
+  if (time !== undefined) context.block = { ...context.block, secondsSinceEpoch: time };
+  return context;
+}
+
+function preparedCheck(unit: string, name: string, module: UnitModule, state: ledger.ContractState, address: string, data: ProofData, stateful = false, times?: CheckTimes): PreparedCheck {
   return {
     data,
     async check() {
       const call = new ledger.PrePartitionContractCall(address, name, state.operation(name)!,
-        new ledger.PreTranscript(new ledger.QueryContext(state.data, address), data.publicTranscript as never),
+        new ledger.PreTranscript(atTime(new ledger.QueryContext(state.data, address), times?.prover), data.publicTranscript as never),
         data.privateTranscriptOutputs as never, data.input as never, data.output as never, ledger.communicationCommitmentRandomness(), name);
       const tx = ledger.Transaction.fromParts("undeployed").addCalls({ tag: "first" }, [call], ledger.LedgerParameters.initialParameters(), new Date(Date.now() + 3_600_000));
       const proven = await tx.prove(withFixtureProof(conductProvider(unit)), ledger.CostModel.initialCostModel());
@@ -174,7 +186,7 @@ function preparedCheck(unit: string, name: string, module: UnitModule, state: le
       if (!(action instanceof ledger.ContractCall) || rest.length !== 0) throw new Error("expected exactly one contract call");
       if (!stateful && (!action.guaranteedTranscript || action.fallibleTranscript)) throw new Error("expected one guaranteed transcript");
       const cost = ledger.CostModel.initialCostModel();
-      let after = new ledger.QueryContext(state.data, address);
+      let after = atTime(new ledger.QueryContext(state.data, address), times?.ledger);
       for (const transcript of [action.guaranteedTranscript, action.fallibleTranscript]) {
         if (transcript) after = after.runTranscript(transcript, cost);
       }
@@ -191,15 +203,16 @@ export async function prepareCheck(unit: string, name: string, witnesses: object
 
 export async function prepareStatefulCheck(
   unit: string, name: string, witnesses: object, args: readonly unknown[],
-  state: ledger.ContractState, address: string, coinKey: string,
+  state: ledger.ContractState, address: string, coinKey: string, times?: CheckTimes,
 ): Promise<PreparedCheck> {
   const module = await loadStripped(unit);
   const contract = new module.Contract(witnesses);
   const operationState = ledger.ContractState.deserialize(state.serialize());
   operationState.setOperation(name, new ledger.ContractOperation());
-  const context = runtime.createCircuitContext(address, coinKey, runtime.StateValue.decode(operationState.data.state.encode()), undefined);
+  const context = runtime.createCircuitContext(address, coinKey, runtime.StateValue.decode(operationState.data.state.encode()), undefined,
+    undefined, undefined, times === undefined ? undefined : Number(times.prover));
   const result = contract.circuits[name]!(context, ...args);
-  return preparedCheck(unit, name, module, operationState, address, result.proofData, true);
+  return preparedCheck(unit, name, module, operationState, address, result.proofData, true, times);
 }
 
 export async function zkCheck(unit: string, name: string, witnesses: object, args: readonly unknown[]): Promise<Record<string, unknown>> {

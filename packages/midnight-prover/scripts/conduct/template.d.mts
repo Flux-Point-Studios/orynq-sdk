@@ -128,12 +128,41 @@ export function stepOpeningV2(circuit: string, segments: Readonly<Record<string,
     statement: Record<string, Uint8Array | bigint>;
     next: StepState;
 };
+export function emitSteps2(): string;
 /**
- * The Compact source of the v2 step circuits of every `steps2` class in classes.json, and the pure probes of their
- * gadgets.
+ * The statement and witnesses that open a v2 mandate in the mandate class `circuit`: C2 over the CBOR the segments render
+ * to and the two v2 roots, and K2 over C and the atoms read from the same bytes, the asset as its v2 digest.
+ * @param {string} circuit
+ * @param {Readonly<Record<string, Uint8Array>>} segments
+ * @param {{ counterpartyRootV2: Uint8Array, egressRootV2: Uint8Array }} roots
+ * @returns {{ witnesses: Record<string, Uint8Array>, statement: { commitment: Uint8Array, atoms: Uint8Array } }}
+ */
+export function mandateOpeningV2(circuit: string, segments: Readonly<Record<string, Uint8Array>>, roots: {
+    counterpartyRootV2: Uint8Array;
+    egressRootV2: Uint8Array;
+}): {
+    witnesses: Record<string, Uint8Array>;
+    statement: {
+        commitment: Uint8Array;
+        atoms: Uint8Array;
+    };
+};
+/**
+ * The hash chain that commits a v2 checkpoint's target roots in order: link n is 32 zero bytes and link i is SHA-256 of
+ * `orynq:conduct:replay-targets:v2` zero-padded to 32 bytes, target i and link i + 1. The constructor seals link 0 (the
+ * head); step i states link i + 1 (its `rest`), and the step whose rest is zero completes the checkpoint.
+ * @param {readonly Uint8Array[]} targets
+ * @returns {{ head: Uint8Array, rests: Uint8Array[] }}
+ */
+export function targetChainV2(targets: readonly Uint8Array[]): {
+    head: Uint8Array;
+    rests: Uint8Array[];
+};
+/**
+ * The v2 replay contract: the sealed checkpoint state, the v2 mandate opening and every v2 step class in replay form.
  * @returns {string}
  */
-export function emitSteps2(): string;
+export function emitReplayV2(): string;
 /**
  * How many exact-length classes, and so circuits and verifier keys, the v1 encodings span. Arithmetic over the
  * template's bounds, not a measurement: the whole payment-action envelope, the same with ten-digit times and one asset,
@@ -193,6 +222,21 @@ export function stepActionDigest(circuit: string, segments: Readonly<Record<stri
 export const PATH_PROBE_DEPTHS: number[];
 export const REPLAY_V1_CLASSES: readonly string[];
 export function stateCommitmentV2(state: StepState): Uint8Array;
+/**
+ * The name of the v2 opening of the mandate class `circuit`.
+ * @type {(circuit: string) => string}
+ */
+export const mandateCircuitV2Name: (circuit: string) => string;
+/**
+ * The step classes the v2 replay compiles: every steps2 class.
+ * @type {readonly string[]}
+ */
+export const REPLAY_V2_STEPS: readonly string[];
+/**
+ * The mandate classes whose v2 opening the v2 replay compiles.
+ * @type {readonly string[]}
+ */
+export const REPLAY_V2_MANDATES: readonly string[];
 export type Segment = {
     c?: string;
     v?: string;

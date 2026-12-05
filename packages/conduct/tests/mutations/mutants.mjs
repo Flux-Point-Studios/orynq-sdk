@@ -89,7 +89,7 @@ const rereview = [
   ["A07_digest_copy_removed", "actions.ts", "export function actionDigest(action: GuardAction): Uint8Array {\n  action = { ...action };\n", "export function actionDigest(action: GuardAction): Uint8Array {\n"],
   ["C01_committee_utf16_bound", "codec.ts", "Buffer.byteLength(d.committeeId, \"utf8\") > 128", "d.committeeId.length > 128"],
   ["C02_member_byte_bound_removed", "allowlist.ts", " || Buffer.byteLength(member, \"utf8\") > 256)", ")"],
-  ["C03_allowlist_snapshot_removed", "allowlist.ts", "  members = Array.from(members);\n", ""],
+  ["C03_allowlist_snapshot_removed", "allowlist.ts", "  members = Array.from(members);\n  if (members.length === 0) return new Uint8Array(ZERO_ROOT_32);\n  return rootOver(members.map(allowlistLeaf));", "  if (members.length === 0) return new Uint8Array(ZERO_ROOT_32);\n  return rootOver(members.map(allowlistLeaf));"],
   ["C04_mandate_snapshot_removed", "codec.ts", "  m = {\n    ...fields,", "  const _snapshot = {\n    ...fields,"],
   ["C05_decode_copy_removed", "codec.ts", "return cborMapToMandate(cborDecode(Uint8Array.from(bytes)));", "return cborMapToMandate(cborDecode(bytes));"],
   ["C06_commitment_copy_removed", "commitment.ts", "    body = Uint8Array.from(mandate);\n", "    body = mandate;\n"],

@@ -1,0 +1,7 @@
+---
+"@fluxpointstudios/orynq-sdk-midnight-prover": minor
+---
+
+The conduct v2 replay generation, `orynq:conduct-replay:v2` (`onchain/conduct-v2`, pinned unit `replay2`). It replays every `steps2` class, payment denials and egress denials included, after `m2_step`, a v2 mandate opening that discloses C2 and K2 from the mandate's bytes and seals K2 under the C2 the checkpoint names. A checkpoint's targets are committed by a hash chain, so it holds any number of events at one hash per step. A step must continue the guard log sequence and the lowercase-hex rolling root, reach the next sealed target, open the previous step's state commitment, open the zero state at a chain's first step without revealing the salt, and hold its private guard clock under a public bound that the block time has passed. Every successor is a checked uint64 cast.
+
+`./conduct-replay` adds `replayDeployStateV2`, `genesisCheckpointV2`, `genesisCursorV2`, `newReplaySalt` (from the CSPRNG), `mandateOpeningV2Of`, `stepOutcomeV2` and `replayStepV2` (typed outcomes: `proved`, `deny(code)`, `unprovable(non-membership)` and `unavailable`), and `replayCircuitCall`. `checkKeyedBuild` and `loadKeyedReplay` take the replay unit. `endorseReplayCheckpoint` dispatches by the checkpoint's generation: a v2 checkpoint needs the endorser's `verifierKeysDigestV2` pin and is never checked against v1 keys. The installer pins the k = 18 parameters (`bls_midnight_2p18`), and `measure.mjs` keys and proves up to k = 18. v1 circuits, pins and endorsements are unchanged.
