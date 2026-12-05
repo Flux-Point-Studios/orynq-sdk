@@ -1,0 +1,72 @@
+{
+  "description": "conduct checkpoint v2 known answers: root, body digest and endorsement digest of two chained v2 checkpoints, computed by checkpoint-v2-vectors.py with Python hashlib and json, not by the code under test.",
+  "trust": {
+    "publicKeys": [
+      "8a88e3dd7409f195fd52db2d3cba5d72ca6709bf1d94121bf3748801b40f6f5c",
+      "8139770ea87d175f56a35466c34c7ecccb8d8a91b4ee37a25df60f5b8fc9b394"
+    ],
+    "threshold": 2
+  },
+  "cases": [
+    {
+      "name": "genesis",
+      "checkpoint": {
+        "generation": "orynq:conduct-replay:v2",
+        "network": "preprod",
+        "contractAddress": "1111111111111111111111111111111111111111111111111111111111111111",
+        "provider": "vm-test",
+        "guardRunId": "run-1",
+        "mandateCommitment": "2222222222222222222222222222222222222222222222222222222222222222",
+        "height": "0",
+        "predecessorRoot": "0000000000000000000000000000000000000000000000000000000000000000",
+        "start": {
+          "traceRoot": "0a39030ff99fb578718bf7a15460aa1f2c1300c612e4813246a33970854712a4",
+          "nextGuardSequence": "0",
+          "nextTraceSequence": "0",
+          "state": "3333333333333333333333333333333333333333333333333333333333333333"
+        },
+        "end": {
+          "traceRoot": "4444444444444444444444444444444444444444444444444444444444444444",
+          "nextGuardSequence": "1",
+          "nextTraceSequence": "4",
+          "state": "7777777777777777777777777777777777777777777777777777777777777777"
+        },
+        "verifierKeysDigest": "5555555555555555555555555555555555555555555555555555555555555555",
+        "measurementDigest": "6666666666666666666666666666666666666666666666666666666666666666"
+      },
+      "root": "e9e99af5faa14f61cd451763280d95ef0eb5f565b17c9cab8519e1c95ae9cdd9",
+      "bodyDigest": "ac3c9a2e137c90de5ed9e4f678ca344ee8255a39ade6355d8b3d7d5970aef64d",
+      "digest": "19bbbfaf2f5e0d2fffd6c0c0304666abb7a814439cf28af60f35938d6cdd555a"
+    },
+    {
+      "name": "second",
+      "checkpoint": {
+        "generation": "orynq:conduct-replay:v2",
+        "network": "preprod",
+        "contractAddress": "1212121212121212121212121212121212121212121212121212121212121212",
+        "provider": "vm-test",
+        "guardRunId": "run-1",
+        "mandateCommitment": "2222222222222222222222222222222222222222222222222222222222222222",
+        "height": "1",
+        "predecessorRoot": "e9e99af5faa14f61cd451763280d95ef0eb5f565b17c9cab8519e1c95ae9cdd9",
+        "start": {
+          "traceRoot": "4444444444444444444444444444444444444444444444444444444444444444",
+          "nextGuardSequence": "1",
+          "nextTraceSequence": "4",
+          "state": "7777777777777777777777777777777777777777777777777777777777777777"
+        },
+        "end": {
+          "traceRoot": "4545454545454545454545454545454545454545454545454545454545454545",
+          "nextGuardSequence": "18446744073709551615",
+          "nextTraceSequence": "5",
+          "state": "7878787878787878787878787878787878787878787878787878787878787878"
+        },
+        "verifierKeysDigest": "5555555555555555555555555555555555555555555555555555555555555555",
+        "measurementDigest": "6666666666666666666666666666666666666666666666666666666666666666"
+      },
+      "root": "3c01249b05fdf9f92da3a3995978683e8dea0f4db1c0baf88dd3580b7e34485f",
+      "bodyDigest": "bfecd2b4965b29a2a95bf72bb59e61a7eff5fe9c0ec83632777ccdd5c521762d",
+      "digest": "16877bea71a87e21c55f1e31bf3de60455f9aa8a41f68233696c1f9d7e8abadb"
+    }
+  ]
+}

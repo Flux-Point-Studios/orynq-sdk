@@ -1,7 +1,9 @@
 import { createHash } from "node:crypto";
+import { assetDigestHex } from "./actions.js";
 import { buildAllowlistRoot, buildAllowlistRootV2 } from "./allowlist.js";
-import { bytesToHex, concatBytes, equalBytes } from "./bytes.js";
+import { bytesToHex, concatBytes, equalBytes, hexToBytes } from "./bytes.js";
 import { decodeMandate, encodeMandate } from "./codec.js";
+import { mandateCommitment } from "./commitment.js";
 import { MandateError } from "./errors.js";
 import { EGRESS_DENY_ALL, ZERO_ROOT_32, type MandateV1 } from "./types.js";
 
@@ -10,6 +12,9 @@ export const MANDATE_V2_COMMITMENT_DOMAIN = "orynq:conduct:mandate:v2|";
 /**
  * A v1 mandate and the roots of its v2 allowlist trees (`buildAllowlistRootV2` of the lists its v1 roots commit), which
  * the conduct v2 circuits walk. Its v1 fields and their CBOR are the v1 mandate's, unchanged.
+ *
+ * Its identity is C2 (`mandateCommitmentV2`), as its issuer authenticates it. The v1 commitment C does not cover the v2
+ * roots, so two v2 mandates may share C and differ in their v2 roots; a v2 mandate is located by C2, never by C.
  */
 export interface MandateV2 extends MandateV1 {
   readonly counterpartyAllowlistRootV2: Uint8Array;
@@ -63,7 +68,11 @@ export function issueMandateV2(mandate: MandateV1, lists: MandateAllowlists): Ma
   return { ...v1, counterpartyAllowlistRootV2: counterparty, egressAllowlistRootV2: egress };
 }
 
-/** Refuses a v2 mandate outside the schema: a v1 rule broken, a v2 root not 32 bytes, or a v2 root zero apart from its v1 root. */
+/**
+ * Refuses a v2 mandate outside the schema: a v1 rule broken, a v2 root not 32 bytes, or a v2 root zero apart from its v1
+ * root. It reads no member list, so it does not pin the v2 roots: C and this check alone leave them open, and only an
+ * issuer-authenticated C2 (or `checkMandateV2Lists` against the lists) fixes them.
+ */
 export function validateMandateV2(m: MandateV2): void {
   snapshotMandateV2(m);
 }
@@ -83,4 +92,25 @@ export function mandateCommitmentV2(m: MandateV2): Uint8Array {
 
 export function mandateCommitmentV2Hex(m: MandateV2): string {
   return bytesToHex(mandateCommitmentV2(m));
+}
+
+export const MANDATE_ATOMS_V2_DOMAIN = "orynq:conduct:mandate-atoms:v2";
+
+const u64le = (value: bigint): Uint8Array => Uint8Array.from({ length: 8 }, (_, i) => Number((value >> BigInt(8 * i)) & 0xffn));
+
+/**
+ * K2, the atoms commitment the conduct v2 circuits and the v2 replay hold: SHA-256 of the domain zero-padded to 32 bytes,
+ * the v1 commitment C, notBefore and notAfter (u64 little-endian), the asset's domain-separated v2 digest
+ * (`assetDigestHex`), the cap and the window (u64 little-endian), the egress mode byte and the counterparty and egress v2
+ * roots. Every input is the v2 mandate's own, so its bytes fix K2, as they fix C2.
+ */
+export function mandateAtomsCommitmentV2(m: MandateV2): Uint8Array {
+  const { v1, body, counterparty, egress } = snapshotMandateV2(m);
+  const domain = new Uint8Array(32);
+  domain.set(new TextEncoder().encode(MANDATE_ATOMS_V2_DOMAIN));
+  const { validityWindow, spendCap, egressPolicy } = v1;
+  return new Uint8Array(createHash("sha256").update(concatBytes(
+    domain, mandateCommitment(body), u64le(validityWindow.notBefore), u64le(validityWindow.notAfter), hexToBytes(assetDigestHex(spendCap.asset)),
+    u64le(spendCap.amount), u64le(spendCap.windowSeconds), Uint8Array.of(Number(egressPolicy.mode)), counterparty, egress,
+  )).digest());
 }
