@@ -4,7 +4,7 @@
 // unit's pin and the two verifier keys and prover keys must agree), proved --reps times, and each proof is judged by the native
 // verifier, as are four bit flips of the proof and a zeroed proof. Evidence is written under --out only. Timings are
 // evidence of this host on this run, never pins. It refuses, with exit 2 and before it starts any tool: a circuit
-// whose k has no installed pinned parameters, any k above 17, an --out inside the repository, and a parameter source
+// whose k has no installed pinned parameters, any k above 18, an --out inside the repository, and a parameter source
 // that could download; and, once it has read the compiler's version, a parameter file that differs from its pin. It
 // needs the workspace built (pnpm build) for the runtime packages it loads.
 import { spawnSync } from "node:child_process";
@@ -17,7 +17,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 const pkg = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
 const repo = resolve(pkg, "../..");
 const FAIL_CLOSED = "http://127.0.0.1:9/";
-const MAX_K = 17;
+const MAX_K = 18;
 const usage = "usage: measure.mjs --out <dir outside the repository> --circuits a,b [--reps 1-9] --native <orynq-midnight-verifier> [--dry-run]";
 
 function refuse(message) {
@@ -75,9 +75,10 @@ const benchSpec = readJson(join(pkg, "bench/conduct/bench.json"));
 /** Every pinned provable circuit: its unit or bench group, and its pin. */
 const pinned = new Map();
 for (const [unit, { circuits }] of Object.entries(conductPins.units)) {
-  // The stateful replay uses a deployed predecessor and its own integration rehearsal.
+  // The v1 replay uses a deployed predecessor and its own integration rehearsal.
   if (unit === "replay") continue;
-  for (const [id, pin] of Object.entries(circuits)) pinned.set(id, { unit, pin });
+  // The v2 replay's step classes share their names with the steps2 classes, so its circuits are selected as replay2/<name>.
+  for (const [id, pin] of Object.entries(circuits)) pinned.set(unit === "replay2" ? `replay2/${id}` : id, { unit, pin });
 }
 for (const [group, { circuits }] of Object.entries(benchPins.groups)) for (const [id, pin] of Object.entries(circuits)) pinned.set(id, { unit: "bench", group, pin });
 
@@ -123,7 +124,10 @@ const differing = [...new Set(plan.map(({ k }) => k))].filter(k => sha256(readFi
 if (differing.length > 0) refuse(`params ${differing.map(k => `2p${k}`).join(", ")} differ from the installer's pin`);
 
 const { emitBench, benchInput, mandateInput, oneCircuitSource, sampleEventInput, BENCH_INCLUDES } = await import(pathToFileURL(join(pkg, "scripts/conduct/bench.mjs")).href);
-const { allowlistPath, allowlistPathV2, CLASSES, stepActionDigest, stepActionDigestV2, stepOpening, stepOpeningV2, stepVerdict, valueSpecs } = await import(pathToFileURL(join(pkg, "scripts/conduct/template.mjs")).href);
+const {
+  allowlistPath, allowlistPathV2, CLASSES, mandateCircuitV2Name, mandateOpeningV2, mandateSegments, stepActionDigest, stepActionDigestV2, stepOpening, stepOpeningV2,
+  stepVerdict, targetChainV2, valueSpecs,
+} = await import(pathToFileURL(join(pkg, "scripts/conduct/template.mjs")).href);
 const runtime = await import("@midnight-ntwrk/compact-runtime");
 const ledger = await import("@midnightntwrk/ledger-v8");
 const { provingProvider } = await import("@midnightntwrk/zkir-v2");
@@ -160,9 +164,13 @@ function timed(command, env, cwd) {
   return { wallMs, maxRssKb, rssSource };
 }
 
+// A selected circuit's own name: a replay2 circuit's without its unit.
+const circuitOf = selection => selection.slice(selection.indexOf("/") + 1);
+
 // The one-circuit contract of a pinned circuit, as its unit's generator writes it, with the sources it includes.
-function writeSource(id, dir) {
-  const { unit, group } = pinned.get(id);
+function writeSource(selection, dir) {
+  const { unit, group } = pinned.get(selection);
+  const id = circuitOf(selection);
   mkdirSync(dir, { recursive: true });
   const copy = name => writeFileSync(join(dir, name), readFileSync(join(circuitsDir, name)));
   if (unit === "predicate") {
@@ -170,6 +178,7 @@ function writeSource(id, dir) {
     return "predicate.compact";
   }
   for (const name of BENCH_INCLUDES) copy(name);
+  if (unit === "replay2") writeFileSync(join(dir, "state2.compact"), readFileSync(join(pkg, "onchain/conduct-v2/state.compact")));
   const source = unit === "bench"
     ? emitBench(group, { kind: benchSpec.groups[group].kind, circuits: { [id]: benchSpec.groups[group].circuits[id] } })
     : oneCircuitSource(unit, id);
@@ -246,6 +255,43 @@ async function step2Input(id) {
   return { witnesses, args: [statement], source: `synthetic in-class ${kind} v2 event under the step mandate of tests/conduct, built by bench/conduct/measure.mjs` };
 }
 
+// A v2 replay class's input: the replay at height 1 (so a step may open a non-zero state), sealed under its mandate's
+// C2 with the step's own root as its one target, its state value made by the compiled replay2 unit's constructor and,
+// for a step, the v2 mandate opening that seals K2, as the replay holds them before the call. The step is the steps2
+// class's synthetic event, its guard clock its own bound.
+async function replay2Input(id) {
+  const full = await import(pathToFileURL(join(pkg, "conduct-managed/replay2/contract/index.js")).href);
+  const isStep = Object.hasOwn(CLASSES.steps2, id);
+  const verdict = isStep ? stepVerdict(CLASSES.steps2[id].kind) : 0;
+  const { conduct, mandate, lists } = await stepWorld(verdict === 6);
+  const issued = conduct.issueMandateV2(mandate, { counterparties: lists.counterparties, ...(verdict === 6 ? {} : { egress: lists.egress }) });
+  const roots = { counterpartyRootV2: issued.counterpartyAllowlistRootV2, egressRootV2: issued.egressAllowlistRootV2 };
+  const mandateClassId = "m_step";
+  if (!isStep && id !== mandateCircuitV2Name(mandateClassId)) throw new Error(`${id} has no honest input builder`);
+  const opened = mandateOpeningV2(mandateClassId, mandateSegments(conduct.encodeMandate(mandate)).segments, roots);
+  const openWitnesses = Object.fromEntries(Object.entries(opened.witnesses).map(([name, value]) => [name.replace(`${mandateClassId}_`, `${mandateCircuitV2Name(mandateClassId)}_`), value]));
+  const step = isStep ? await step2Input(id) : undefined;
+  const statement = step?.args[0];
+  const target = statement?.rollAfter ?? new Uint8Array(32).fill(1);
+  const start = {
+    traceRoot: Uint8Array.from(Buffer.from(Buffer.from(statement?.prevRollHex ?? new Uint8Array(64).fill(48)).toString("latin1"), "hex")),
+    nextGuardSequence: statement?.dataSeq ?? 0n, nextTraceSequence: 0n, state: statement?.stateIn ?? new Uint8Array(32),
+  };
+  const initial = coinKey => {
+    const constructed = new full.Contract(witnessFunctions({})).initialState(runtime.createConstructorContext(undefined, coinKey), opened.statement.commitment, 1n,
+      new Uint8Array(32).fill(0xee), start, targetChainV2([target]).head);
+    if (!isStep) return constructed.currentContractState;
+    const state = constructed.currentContractState;
+    const context = runtime.createCircuitContext(runtime.dummyContractAddress(), coinKey, state, undefined);
+    const run = new full.Contract(witnessFunctions(openWitnesses)).circuits[mandateCircuitV2Name(mandateClassId)](context, opened.statement);
+    state.data = run.context.currentQueryContext.state;
+    return state;
+  };
+  if (!isStep) return { witnesses: openWitnesses, args: [opened.statement], initial, source: "the v2 opening of the step mandate of tests/conduct in a replay sealed under its C2, built by bench/conduct/measure.mjs" };
+  const clock = BigInt(Buffer.from(step.witnesses[`${id}_enforcedAt`]).toString("latin1"));
+  return { witnesses: step.witnesses, args: [statement, { rest: new Uint8Array(32), clockBound: clock }], initial, source: `${step.source}, replayed as the one target of a replay at height 1 after its mandate's v2 opening` };
+}
+
 // The first known answer of the predicate ABI, an allowed payment, with the guard clock at the action's own time.
 function predicateInput() {
   const [vector] = readJson(join(repo, "packages/conduct/tests/fixtures/predicate-vectors.json")).cases;
@@ -261,6 +307,7 @@ async function inputOf(id) {
   if (unit === "predicate") return predicateInput();
   if (unit === "steps") return stepInput(id);
   if (unit === "steps2") return step2Input(id);
+  if (unit === "replay2") return replay2Input(circuitOf(id));
   if (id === "m_step") {
     const { conduct, mandate } = await stepWorld();
     const input = mandateInput(conduct.encodeMandate(mandate));
@@ -311,12 +358,13 @@ function nativeVerdict(registry, circuitId, transaction, state) {
   }
 }
 
-async function measure(id) {
-  const { unit, group, pin } = pinned.get(id);
-  const work = join(out, "work", id);
+async function measure(selection) {
+  const { unit, group, pin } = pinned.get(selection);
+  const id = circuitOf(selection);
+  const work = join(out, "work", selection);
   rmSync(work, { recursive: true, force: true });
   const before = host();
-  const entry = writeSource(id, join(work, "source"));
+  const entry = writeSource(selection, join(work, "source"));
   // The generated contract imports the Compact runtime, which it resolves through the package's own dependencies.
   symlinkSync(join(pkg, "node_modules"), join(work, "node_modules"), "dir");
   // Keygen twice, each a full compile from the same source.
@@ -341,11 +389,11 @@ async function measure(id) {
 
   // The trusted registry of this circuit: its verifier key in the operation of its initial contract state.
   const module = await import(pathToFileURL(join(first.dir, "contract/index.js")).href);
-  const input = inputs.get(id);
+  const input = inputs.get(selection);
   const contract = new module.Contract(witnessFunctions(input.witnesses));
   const coinKey = ledger.sampleCoinPublicKey();
-  const initial = contract.initialState(runtime.createConstructorContext(undefined, coinKey));
-  const template = ledger.ContractState.deserialize(initial.currentContractState.serialize());
+  const initialState = input.initial === undefined ? contract.initialState(runtime.createConstructorContext(undefined, coinKey)).currentContractState : input.initial(coinKey);
+  const template = ledger.ContractState.deserialize(initialState.serialize());
   const operation = new ledger.ContractOperation();
   operation.verifierKey = verifierKey;
   template.setOperation(id, operation);
@@ -381,7 +429,7 @@ async function measure(id) {
   let evidence;
   for (let rep = 0; rep < reps; rep++) {
     const run = new module.Contract(witnessFunctions(input.witnesses));
-    const context = runtime.createCircuitContext(deploy.address, coinKey, initial.currentContractState, undefined);
+    const context = runtime.createCircuitContext(deploy.address, coinKey, initialState, undefined);
     const data = run.circuits[id](context, ...input.args).proofData;
     const call = new ledger.PrePartitionContractCall(deploy.address, id, template.operation(id),
       new ledger.PreTranscript(new ledger.QueryContext(template.data, deploy.address), data.publicTranscript),
@@ -458,7 +506,7 @@ let failed = false;
 for (const id of selected) {
   process.stderr.write(`measuring ${id}\n`);
   const entry = await measure(id);
-  writeFileSync(join(out, `${id}.json`), `${JSON.stringify(entry, null, 2)}\n`);
+  writeFileSync(join(out, `${id.replace("/", "-")}.json`), `${JSON.stringify(entry, null, 2)}\n`);
   const sound = entry.native.allHonest && entry.native.flips.length === 4 && entry.native.flips.every(f => f.code === "invalid-proof") && entry.native.zeroed.code === "invalid-proof"
     && entry.keygen.vkReproducible && entry.keygen.pkReproducible && entry.keygen.zkirMatchesUnit;
   if (!sound) failed = true;

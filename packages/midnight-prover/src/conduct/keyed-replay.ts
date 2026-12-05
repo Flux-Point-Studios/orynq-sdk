@@ -10,9 +10,10 @@ import * as runtime from "@midnight-ntwrk/compact-runtime";
 import * as L9 from "@midnightntwrk/ledger-v9";
 import type { ProvingKeyMaterial } from "@midnightntwrk/zkir-v2";
 import type { ReplayBuild, ReplayContract } from "../conduct-replay.js";
+import type { ReplayCallV2 } from "./replay-v2.js";
 import { stepWitnessFunctions, type StepOpening } from "./step-opening.js";
 
-type CircuitRun = (context: runtime.CircuitContext<undefined>, statement: unknown) => { proofData: runtime.ProofData; context: runtime.CircuitContext<undefined> };
+type CircuitRun = (context: runtime.CircuitContext<undefined>, ...args: unknown[]) => { proofData: runtime.ProofData; context: runtime.CircuitContext<undefined> };
 
 /** compactc's generated module of a keyed replay build. */
 export interface KeyedReplayContract extends ReplayContract {
@@ -32,8 +33,13 @@ interface ReplayPins {
   readonly circuits: Readonly<Record<string, { readonly zkirSha256: string; readonly bzkirSha256: string }>>;
 }
 
-const replayPins = async (): Promise<ReplayPins> =>
-  JSON.parse(await readFile(new URL("../../circuits/conduct/pins.json", import.meta.url), "utf8")).units.replay;
+/** The pinned unit of each replay generation: `replay` for v1, `replay2` for v2. */
+export type ReplayUnit = "replay" | "replay2";
+
+async function replayPins(unit: ReplayUnit): Promise<ReplayPins> {
+  if (unit !== "replay" && unit !== "replay2") throw new TypeError("Invalid replay unit");
+  return JSON.parse(await readFile(new URL("../../circuits/conduct/pins.json", import.meta.url), "utf8")).units[unit];
+}
 
 const CONTRACT = "contract/index.js";
 const RUNTIME_IMPORT = "from '@midnight-ntwrk/compact-runtime';";
@@ -72,12 +78,12 @@ async function readVerified(keyedBuild: string, pins: ReplayPins): Promise<Keyed
 
 /**
  * Refuses a keyed replay build (compactc's output with keys, in `keyedBuild`) unless its circuits are exactly the
- * replay circuits `circuits/conduct/pins.json` pins, each one's ZKIR and binary IR have their pinned sha256, and its
- * generated contract code (`contract/index.js`, `compiler/contract-info.json`) matches its pins. The keys are not
- * checked here: an endorser pins their digest.
+ * circuits `circuits/conduct/pins.json` pins for `unit` (the v1 replay unless named), each one's ZKIR and binary IR have
+ * their pinned sha256, and its generated contract code (`contract/index.js`, `compiler/contract-info.json`) matches its
+ * pins. The keys are not checked here: an endorser pins their digest.
  */
-export async function checkKeyedBuild(keyedBuild: string): Promise<void> {
-  await readVerified(keyedBuild, await replayPins());
+export async function checkKeyedBuild(keyedBuild: string, unit: ReplayUnit = "replay"): Promise<void> {
+  await readVerified(keyedBuild, await replayPins(unit));
 }
 
 // Imports the verified contract code from a private copy, its one runtime import pointed at this package's
@@ -102,8 +108,8 @@ async function importVerified(contract: Uint8Array): Promise<KeyedReplayContract
  * Reads a keyed replay build once, refuses it unless `checkKeyedBuild`'s checks pass on the bytes read, and returns
  * the contract imported from exactly those bytes with each circuit's key material.
  */
-export async function loadKeyedReplay(keyedBuild: string): Promise<KeyedReplay> {
-  const verified = await readVerified(keyedBuild, await replayPins());
+export async function loadKeyedReplay(keyedBuild: string, unit: ReplayUnit = "replay"): Promise<KeyedReplay> {
+  const verified = await readVerified(keyedBuild, await replayPins(unit));
   const contract = verified.files.get(CONTRACT);
   if (contract === undefined) throw new Error(`the pins name no ${CONTRACT}`);
   const keys = new Map(await Promise.all([...verified.circuits].map(async ([name, ir]) => {
@@ -128,19 +134,34 @@ export function replayDeploy(networkId: string, state: L9.ContractState, ttl: Da
  * chain's `parameters`, and the replay's ledger as the call leaves it.
  */
 export function replayCall(
-  { module }: KeyedReplay, networkId: string, address: string, state: L9.ContractState, opening: StepOpening, parameters: L9.LedgerParameters, ttl: Date,
+  keyed: KeyedReplay, networkId: string, address: string, state: L9.ContractState, opening: StepOpening, parameters: L9.LedgerParameters, ttl: Date,
 ): { tx: L9.UnprovenTransaction; after: Record<string, unknown> } {
-  const operation = state.operation(opening.circuit);
-  if (!operation) throw new Error(`the replay at ${address} has no operation ${opening.circuit}`);
-  const { circuits } = new module.Contract(stepWitnessFunctions(opening.witnesses));
-  if (!Object.hasOwn(circuits, opening.circuit)) throw new Error(`the keyed build has no circuit ${opening.circuit}`);
-  const context = runtime.createCircuitContext(address, "00".repeat(32), runtime.StateValue.decode(state.data.state.encode() as never), undefined);
-  const { proofData, context: left } = circuits[opening.circuit]!(context, opening.statement);
-  const call = new L9.PrePartitionContractCall(address, opening.circuit, operation,
-    new L9.PreTranscript(new L9.QueryContext(state.data, address), proofData.publicTranscript as never),
+  return replayCircuitCall(keyed, networkId, address, state, { circuit: opening.circuit, witnesses: opening.witnesses, args: [opening.statement] }, parameters, ttl);
+}
+
+/**
+ * The unproven ledger 9 call of any replay circuit (a v2 step, a v2 mandate opening) against the replay held at
+ * `address` in `state`, run in JS at `blockTime` (seconds; the call's own time unless given), and the ledger it leaves.
+ */
+export function replayCircuitCall(
+  { module }: KeyedReplay, networkId: string, address: string, state: L9.ContractState, call: ReplayCallV2, parameters: L9.LedgerParameters, ttl: Date,
+  blockTime?: bigint,
+): { tx: L9.UnprovenTransaction; after: Record<string, unknown> } {
+  const operation = state.operation(call.circuit);
+  if (!operation) throw new Error(`the replay at ${address} has no operation ${call.circuit}`);
+  const { circuits } = new module.Contract(stepWitnessFunctions(call.witnesses));
+  if (!Object.hasOwn(circuits, call.circuit)) throw new Error(`the keyed build has no circuit ${call.circuit}`);
+  const context = runtime.createCircuitContext(address, "00".repeat(32), runtime.StateValue.decode(state.data.state.encode() as never), undefined,
+    undefined, undefined, blockTime === undefined ? undefined : Number(blockTime));
+  const { proofData, context: left } = circuits[call.circuit]!(context, ...call.args);
+  // The partition re-runs the transcript's queries, a block-time comparison among them, at the run's own block time.
+  const query = new L9.QueryContext(state.data, address);
+  query.block = { ...query.block, secondsSinceEpoch: context.currentQueryContext.block.secondsSinceEpoch };
+  const contractCall = new L9.PrePartitionContractCall(address, call.circuit, operation,
+    new L9.PreTranscript(query, proofData.publicTranscript as never),
     proofData.privateTranscriptOutputs as never, proofData.input as never, proofData.output as never,
-    L9.communicationCommitmentRandomness(), opening.circuit);
-  const tx = L9.Transaction.fromParts(networkId).addCalls({ tag: "first" }, [call], parameters, ttl);
+    L9.communicationCommitmentRandomness(), call.circuit);
+  const tx = L9.Transaction.fromParts(networkId).addCalls({ tag: "first" }, [contractCall], parameters, ttl);
   return { tx, after: module.ledger(left.currentQueryContext.state as never) };
 }
 
