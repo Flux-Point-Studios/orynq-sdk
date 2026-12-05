@@ -17,6 +17,7 @@ export type RecorderConfig = {
     baseUrl: string;       // e.g. https://api-v3.fluxpointstudios.com
     endpointPath: string;  // default /anchors/process-trace
     partnerKeyEnv: string; // default ORYNQ_PARTNER_KEY
+    apiKeyEnv: string;     // default ORYNQ_API_KEY; the gateway requires it once payments are off
     // v1: partner key mode only. Keep room for x402 later.
     mode: "partner_key";
   };
@@ -52,6 +53,7 @@ export function defaultConfig(partial?: Partial<RecorderConfig>): RecorderConfig
       baseUrl: partial?.anchor?.baseUrl ?? "https://api-v3.fluxpointstudios.com",
       endpointPath: partial?.anchor?.endpointPath ?? "/anchors/process-trace",
       partnerKeyEnv: partial?.anchor?.partnerKeyEnv ?? "ORYNQ_PARTNER_KEY",
+      apiKeyEnv: partial?.anchor?.apiKeyEnv ?? "ORYNQ_API_KEY",
       mode: "partner_key"
     },
 

@@ -3,14 +3,16 @@ export async function anchorManifest(params: {
   baseUrl: string;
   endpointPath: string;
   partnerKey?: string;
+  apiKey?: string;
   manifest: Record<string, unknown>;
   timeoutMs?: number;
 }) {
-  const { baseUrl, endpointPath, partnerKey, manifest } = params;
+  const { baseUrl, endpointPath, partnerKey, apiKey, manifest } = params;
   const url = `${baseUrl.replace(/\/$/, "")}${endpointPath.startsWith("/") ? endpointPath : `/${endpointPath}`}`;
 
   const headers: Record<string, string> = { "Content-Type": "application/json" };
   if (partnerKey) headers["X-Partner"] = partnerKey;
+  if (apiKey) headers["api-key"] = apiKey;
 
   // Item 5: an unbounded fetch can hang the whole anchor cycle indefinitely —
   // the daemon has no other thread, so one stalled socket stops all anchoring
@@ -57,13 +59,15 @@ export async function checkAnchorStatus(params: {
   baseUrl: string;
   requestId: string;
   partnerKey?: string;
+  apiKey?: string;
   timeoutMs?: number;
 }): Promise<{ state: "confirmed" | "pending" | "unknown" | "error"; detail?: string; txHash?: string }> {
-  const { baseUrl, requestId, partnerKey } = params;
+  const { baseUrl, requestId, partnerKey, apiKey } = params;
   const url = `${baseUrl.replace(/\/$/, "")}/anchors/status/${encodeURIComponent(requestId)}`;
 
   const headers: Record<string, string> = {};
   if (partnerKey) headers["X-Partner"] = partnerKey;
+  if (apiKey) headers["api-key"] = apiKey;
 
   const ac = new AbortController();
   const timer = setTimeout(() => ac.abort(), params.timeoutMs ?? 30_000);
