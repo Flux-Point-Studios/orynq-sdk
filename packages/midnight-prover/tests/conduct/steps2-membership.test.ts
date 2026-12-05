@@ -1,12 +1,13 @@
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
-import { allowlistLeaf } from "@fluxpointstudios/orynq-sdk-conduct";
+import { allowlistLeaf, mandateCommitment } from "@fluxpointstudios/orynq-sdk-conduct";
 import { describe, expect, it } from "vitest";
 import { allowlistLeafV2, allowlistPathV2, allowlistRootV2 } from "../../scripts/conduct/template.mjs";
-import type { PathStep } from "../../src/conduct/step-opening.js";
+import { atomsV2Of, type PathStep } from "../../src/conduct/step-opening.js";
 import { loadUnit } from "./harness.js";
-import { checkOutcome, STEP_FIXTURE, stepOutcome, stepWorld } from "./steps.js";
-import { honestV2, nonLeafClaims, STEPS2_UNIT, traceWorldV2 } from "./steps2.js";
+import { weld } from "./statement-checker.js";
+import { checkOutcome, STEP_FIXTURE, stepOutcome, stepWorld, worldOf } from "./steps.js";
+import { atomsReference, honestV2, nonLeafClaims, STEPS2_UNIT, traceWorldV2, v2World, withParty } from "./steps2.js";
 
 // The known answers come from fixtures/allowlist-v2-vectors.py: Python hashlib and json alone, not the code under test.
 interface TreeCase { readonly members: readonly string[]; readonly leaves: Record<string, { v1: string; v2: string }>; readonly root: string }
@@ -65,3 +66,40 @@ describe("v2 membership holds only for a wrapped member leaf", () => {
   }, 600_000);
 });
 
+
+describe("K2 is the v2 mandate's: its roots come from the mandate, never from a caller's lists", () => {
+  const caseNamed = (name: string) => STEP_FIXTURE.cases.find(c => c.name === name)!;
+  const honestWorld = v2World(worldOf(caseNamed("cap-exact")));
+  const evilLists = [...honestWorld.counterparties, "evil"];
+
+  it("atomsV2Of refuses a world that adds a member the mandate's roots do not commit", () => {
+    expect(() => atomsV2Of({ ...honestWorld, counterparties: evilLists })).toThrow("SCHEMA_BAD_ROOT");
+    expect(() => atomsV2Of({ ...honestWorld, egress: [...honestWorld.egress!, "evil"] })).toThrow("SCHEMA_BAD_ROOT");
+  });
+
+  it("atomsV2Of refuses a v2 mandate whose v2 root is not that of the lists its v1 root commits", () => {
+    const tampered = { ...honestWorld, mandate: { ...honestWorld.mandate, counterpartyAllowlistRootV2: allowlistRootV2(evilLists) } };
+    expect(() => atomsV2Of(tampered)).toThrow("SCHEMA_BAD_ROOT");
+  });
+
+  it("control: the honest step discloses the mandate's K2, which the weld accepts", async () => {
+    const honest = await honestV2("cap-exact");
+    expect(await stepOutcome(honest, STEPS2_UNIT)).toBe("accepted");
+    expect(() => weld(honest.statement, { atoms: atomsReference(honestWorld.mandate) })).not.toThrow();
+  });
+
+  // A prover who builds the atoms by hand over an extended list gets a K2 under the honest C that no v2 mandate opening of
+  // the honest mandate discloses: the step circuit proves the membership under the K2 it discloses, and the weld to the
+  // mandate's K2 refuses it.
+  it("an off-list payment under a K2 recomputed over an extended list discloses a K2 the weld to the mandate refuses", async () => {
+    const honest = await honestV2("cap-exact");
+    const evil = allowlistLeaf("evil");
+    const { path, root } = allowlistPathV2(evilLists, "evil", 2);
+    const forged = withParty(honest, evil, { counterpartyRoot: root }, path);
+    expect(Buffer.from(forged.segments.mandateCommitment!).toString("latin1")).toBe(Buffer.from(mandateCommitment(honestWorld.mandate)).toString("hex"));
+    expect(await stepOutcome(forged, STEPS2_UNIT)).toBe("accepted");
+    expect(Buffer.from(forged.statement.atoms as Uint8Array).equals(Buffer.from(atomsReference(honestWorld.mandate)))).toBe(false);
+    expect(() => weld(forged.statement, { atoms: atomsReference(honestWorld.mandate) })).toThrow("the step's K is not the K of the mandate opening");
+    expect(await stepOutcome(withParty(honest, evil, {}, path), STEPS2_UNIT)).toMatch(NOT_A_MEMBER);
+  });
+});

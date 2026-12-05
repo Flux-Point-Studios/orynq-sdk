@@ -62,6 +62,8 @@ The example DIDs satisfy the schema pattern; they are not verified identities. T
 
 `buildAllowlistRoot` hashes UTF-8 members encoded as canonical CBOR using `orynq:conduct:allowlist:leaf:v1|`, deduplicates and sorts their hashes, then combines pairs under `orynq:conduct:allowlist:node:v1|`. Odd nodes are promoted unchanged; the empty root is zero. Both guard and compiler verify supplied allowlists against the mandate roots.
 
+A v2 mandate (`MandateV2`) is a v1 mandate with two more fields, `counterpartyAllowlistRootV2` and `egressAllowlistRootV2`: the roots of its v2 allowlist trees, which the conduct v2 circuits walk. `buildAllowlistRootV2` builds the same tree over each member's v1 leaf wrapped as `allowlistLeafV2(leaf)`, SHA-256 of `orynq:conduct:allowlist-leaf:v2` zero-padded to 32 bytes and the leaf, so a node, the root or zero bytes is no leaf of it. `issueMandateV2(mandate, { counterparties, egress })` computes both roots from the lists and refuses lists whose v1 roots are not the mandate's, and an egress list under deny-all, whose v2 root is zero. `checkMandateV2Lists` refuses a v2 mandate whose roots are not those of the given lists; `validateMandateV2` requires each v2 root to be 32 bytes and zero exactly when the v1 root beside it is. `mandateCommitmentV2` is C2, SHA-256 of `orynq:conduct:mandate:v2|`, the v1 CBOR and the two v2 roots; the v1 CBOR and C are unchanged. The known answers are Python-computed (`tests/fixtures/mandate-v2-vectors.py`).
+
 ## Runtime guard
 
 `evaluate(action)` uses the supplied action time, returns a decision and changes no state. It is the explicit-time path for previews and circuit parity. It is not an authorization to execute an effect.

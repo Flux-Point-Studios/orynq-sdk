@@ -20,7 +20,7 @@ export {
 } from "./conduct/keyed-replay.js";
 export {
   stepOpeningOf, stepOpeningV2Of, stepWitnessFunctions, type MandateAtoms, type PathStep, type StepContext, type StepContextV2,
-  type StepOpening, type StepOpeningV2, type StepStateV2, type StepWitness, type StepWorld, type TracedAction, type WindowSplit, type WitnessRecord,
+  type StepOpening, type StepOpeningV2, type StepStateV2, type StepWitness, type StepWorld, type StepWorldV2, type TracedAction, type WindowSplit, type WitnessRecord,
 } from "./conduct/step-opening.js";
 
 /**

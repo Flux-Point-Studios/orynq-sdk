@@ -4,7 +4,7 @@
     {
       "id": "conduct-mandate",
       "name": "Conduct mandate",
-      "desc": "Strict deterministic CBOR v1 mandates, domain-separated SHA-256 commitments, the atoms commitment K the conduct circuits and replay contract hold, allowlist roots and validated payment/egress action digests (v1 over raw identifiers; v2 over fixed-width fields with the asset digest and the party's allowlist leaf). Canonical decoding preserves all UTF-8 text including a leading BOM. Schema validity does not establish principal authority. Inputs are copied before validation; identifier limits are UTF-8 byte bounds and payment actions reject zero amounts and unknown fields.",
+      "desc": "Strict deterministic CBOR v1 mandates, domain-separated SHA-256 commitments, the atoms commitment K the conduct circuits and replay contract hold, allowlist roots (v1, and v2 over domain-wrapped leaves), mandate v2 (a v1 mandate plus its v2 allowlist roots, issued only from the lists its v1 roots commit, under its own commitment C2 over the v1 CBOR and both v2 roots) and validated payment/egress action digests (v1 over raw identifiers; v2 over fixed-width fields with the asset digest and the party's allowlist leaf). Canonical decoding preserves all UTF-8 text including a leading BOM. Schema validity does not establish principal authority. Inputs are copied before validation; identifier limits are UTF-8 byte bounds and payment actions reject zero amounts and unknown fields.",
       "kind": "toolkit",
       "paths": [
         "packages/conduct/src/types.ts",
@@ -12,6 +12,7 @@
         "packages/conduct/src/cbor.ts",
         "packages/conduct/src/codec.ts",
         "packages/conduct/src/commitment.ts",
+        "packages/conduct/src/mandate-v2.ts",
         "packages/conduct/src/allowlist.ts",
         "packages/conduct/src/actions.ts",
         "packages/conduct/src/errors.ts",

@@ -2,12 +2,13 @@ import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import {
-  actionDigestV2Hex, assetDigestHex, mandateCommitment, processTraceSink, type GuardEvent, type PaymentAction,
+  actionDigestV2Hex, assetDigestHex, issueMandateV2, mandateCommitment, processTraceSink, type GuardEvent, type MandateV2, type PaymentAction,
 } from "@fluxpointstudios/orynq-sdk-conduct";
 import { addSpan, createTrace } from "@fluxpointstudios/orynq-sdk-process-trace";
-import { allowlistRootV2, CLASSES, stepActionDigestV2, stepOpeningV2 } from "../../scripts/conduct/template.mjs";
+import { CLASSES, stepActionDigestV2, stepOpeningV2 } from "../../scripts/conduct/template.mjs";
 import {
-  stepOpeningV2Of, stepWitnessFunctions, type MandateAtoms, type PathStep, type StepOpeningV2, type StepStateV2, type StepWorld, type WitnessRecord,
+  stepOpeningV2Of, stepWitnessFunctions, type MandateAtoms, type PathStep, type StepOpeningV2, type StepStateV2, type StepWorld, type StepWorldV2,
+  type WitnessRecord,
 } from "../../src/conduct/step-opening.js";
 import { MAX_U64 } from "./cases.js";
 import { loadUnit, prepareCheck, runLedger, type PreparedCheck } from "./harness.js";
@@ -61,15 +62,18 @@ export const initialState = (salt = SALT): StepStateV2 => ({ salt, windowIndex: 
 export const stateReference = (s: StepStateV2): Uint8Array =>
   sha256(padded("orynq:conduct:state:v2"), s.salt, le8(s.windowIndex), le8(s.spent), le8(s.lastTimestamp), le8(s.lastGuardClock));
 
+/** The v2 world of a fixture world: its mandate issued as v2 from the lists the world holds. */
+export const v2World = (world: StepWorld): StepWorldV2 => ({ ...world, mandate: issueMandateV2(world.mandate, { counterparties: world.counterparties, ...(world.egress === undefined ? {} : { egress: world.egress }) }) });
+
 /**
- * The reference for K2: SHA-256 over the zero-padded v2 atoms domain, the mandate commitment C and the atoms, each uint
- * as 8 little-endian bytes, the asset as its domain-separated v2 digest, and the v2 roots of the world's lists (whose
- * tree the Python known answers of allowlist-v2-vectors.json pin), the egress root zero under deny-all.
+ * The reference for K2, from the v2 mandate's own fields alone: SHA-256 over the zero-padded v2 atoms domain, the
+ * mandate commitment C and the atoms, each uint as 8 little-endian bytes, the asset as its domain-separated v2 digest,
+ * and the mandate's v2 allowlist roots.
  */
-export const atomsReference = ({ mandate: m, counterparties, egress }: StepWorld): Uint8Array => sha256(
+export const atomsReference = (m: MandateV2): Uint8Array => sha256(
   padded("orynq:conduct:mandate-atoms:v2"), mandateCommitment(m), le8(m.validityWindow.notBefore), le8(m.validityWindow.notAfter),
   new Uint8Array(Buffer.from(assetDigestHex(m.spendCap.asset), "hex")), le8(m.spendCap.amount), le8(m.spendCap.windowSeconds),
-  Uint8Array.of(Number(m.egressPolicy.mode)), allowlistRootV2(counterparties), m.egressPolicy.mode === 0n ? new Uint8Array(32) : allowlistRootV2(egress ?? []),
+  Uint8Array.of(Number(m.egressPolicy.mode)), m.counterpartyAllowlistRootV2, m.egressAllowlistRootV2,
 );
 
 /** A path of two inactive levels: it passes the walked value up unchanged. */
@@ -110,7 +114,7 @@ export const runCaseV2 = (c: FixtureCase): Promise<TracedStepV2[]> =>
   traceWorldV2(worldOf(c), c.steps.map(step => ({ action: actionOf(step), ...(step.clock === undefined ? {} : { clock: BigInt(step.clock) }) })));
 
 /** The v2 step opening of a traced step, under the state the run held before it. */
-export const openingOf = (step: TracedStepV2, world: StepWorld): StepOpeningV2 => stepOpeningV2Of(step, world, step.state);
+export const openingOf = (step: TracedStepV2, world: StepWorld): StepOpeningV2 => stepOpeningV2Of(step, v2World(world), step.state);
 
 /** A world at the top of uint64: a cap of 2^64-1 and a validity window to 2^64-1, one spend window over it. */
 export const maxWorld = (): StepWorld => {

@@ -10,7 +10,7 @@ import { atomsV2Of, type MandateAtoms, type StepOpeningV2, type StepStateV2, typ
 import { acceptedMutations, refusedByAssert, STEP_FIXTURE, stepMutations, stepOutcome, worldOf, type FixtureCase } from "./steps.js";
 import {
   advancedState, atomsReference, checkStep2, initialState, maxSequenceStep, maxWorld, openingOf, rederivedStep2, runCaseV2, runStep2, SALT,
-  stateReference, STEP2_CLASSES, STEP2_FIELDS, STEPS2_UNIT, traceWorldV2, withClaim2, type TracedStepV2,
+  stateReference, STEP2_CLASSES, STEP2_FIELDS, STEPS2_UNIT, traceWorldV2, v2World, withClaim2, type TracedStepV2,
 } from "./steps2.js";
 
 const CASES = STEP_FIXTURE.cases;
@@ -23,7 +23,7 @@ async function productStatement(step: TracedStepV2, world: StepWorld): Promise<R
   const roll = await updateRollingHash({ currentHash: step.rollBefore, itemCount: 0 }, step.event.hash!);
   expect(roll.currentHash).toBe(step.rollAfter);
   return {
-    prevRollHex: latin1(step.rollBefore), rollAfter: new Uint8Array(Buffer.from(roll.currentHash, "hex")), atoms: atomsReference(world),
+    prevRollHex: latin1(step.rollBefore), rollAfter: new Uint8Array(Buffer.from(roll.currentHash, "hex")), atoms: atomsReference(v2World(world).mandate),
     verdict: BigInt(step.verdict), dataSeq: step.guardEvent.seq, traceSeq: BigInt(step.event.seq),
     stateIn: stateReference(step.state), stateOut: stateReference(advancedState(step.state, step, world)),
   };
@@ -68,15 +68,16 @@ describe("T-C03 v2: every step of the guard sequences, as v2 events in a dedicat
     }
   });
 
-  it("the v2 atoms of a world read its asset as the domain-separated v2 digest and its lists as v2 roots, never the v1 ones", () => {
-    const world = worldOf(CASES[0]!);
+  it("the v2 atoms are the v2 mandate's own: the asset as its domain-separated v2 digest and the mandate's v2 roots, never the v1 ones", () => {
+    const world = v2World(worldOf(CASES[0]!));
     const { mandate } = world;
     const atoms = atomsV2Of(world);
     expect(Buffer.from(atoms.assetDigest).toString("hex")).toBe(assetDigestHex(mandate.spendCap.asset));
     expect(Buffer.from(atoms.assetDigest).equals(createHash("sha256").update(mandate.spendCap.asset).digest())).toBe(false);
+    expect([atoms.counterpartyRoot, atoms.egressRoot]).toEqual([mandate.counterpartyAllowlistRootV2, mandate.egressAllowlistRootV2]);
     expect([atoms.counterpartyRoot, atoms.egressRoot]).toEqual([allowlistRootV2(world.counterparties), allowlistRootV2(world.egress!)]);
     expect(Buffer.from(atoms.counterpartyRoot).equals(Buffer.from(mandate.counterpartyAllowlistRoot))).toBe(false);
-    expect(atomsV2Of(worldOf(CASES.find(c => c.name === "deny-all")!)).egressRoot).toEqual(new Uint8Array(32));
+    expect(atomsV2Of(v2World(worldOf(CASES.find(c => c.name === "deny-all")!))).egressRoot).toEqual(new Uint8Array(32));
   });
 });
 
@@ -123,7 +124,7 @@ describe("T-C04 v2: every public field and every witness of a v2 step is bound",
       for (const variant of fieldVariants(field, opening.statement[field]!)) await attempt(`${field} = ${String(variant)}`, { [field]: variant });
     }
     const { spendCap } = world.mandate;
-    await attempt("K2 of another mandate", { atoms: atomsReference({ ...world, mandate: { ...world.mandate, spendCap: { ...spendCap, amount: spendCap.amount ^ 1n } } }) });
+    await attempt("K2 of another mandate", { atoms: atomsReference(v2World({ ...world, mandate: { ...world.mandate, spendCap: { ...spendCap, amount: spendCap.amount ^ 1n } } }).mandate) });
     await attempt("the state commitment under another salt", { stateIn: stateReference({ ...opening.context.state, salt: Uint8Array.from(SALT, b => b ^ 1) }) });
     // A denial in the window and at the clocks of the state it opens writes that state back; any other step moves it.
     const unmoved = Buffer.from(opening.statement.stateIn as Uint8Array).equals(Buffer.from(opening.statement.stateOut as Uint8Array));
