@@ -27,5 +27,16 @@
     "st_ed2": { "kind": "egress-denial-2", "lengths": { "destination": 4, "ts": 1, "enforcedAt": 1, "dataSeq": 1, "traceSeq": 1, "vis": 7 }, "cbor": { "ts": 0 } },
     "st_ed6": { "kind": "egress-denial-6", "lengths": { "destination": 4, "ts": 1, "enforcedAt": 1, "dataSeq": 1, "traceSeq": 1, "vis": 7 }, "cbor": { "ts": 0 } },
     "st_pa_max_d8": { "kind": "payment-action", "lengths": { "amount": 20, "asset": 128, "counterparty": 256, "ts": 20, "enforcedAt": 20, "dataSeq": 20, "traceSeq": 16, "vis": 7 }, "cbor": { "amount": 8, "ts": 8 }, "depth": 8 }
+  },
+  "steps2": {
+    "st2_pa": { "kind": "payment-action", "lengths": { "traceSeq": 1, "vis": 7 }, "depth": 2 },
+    "st2_pd1": { "kind": "payment-denial-1", "lengths": { "traceSeq": 1, "vis": 7 } },
+    "st2_pd2": { "kind": "payment-denial-2", "lengths": { "traceSeq": 1, "vis": 7 } },
+    "st2_pd3": { "kind": "payment-denial-3", "lengths": { "traceSeq": 1, "vis": 7 } },
+    "st2_pd4": { "kind": "payment-denial-4", "lengths": { "traceSeq": 1, "vis": 7 }, "depth": 2 },
+    "st2_ea": { "kind": "egress-action", "lengths": { "traceSeq": 1, "vis": 7 }, "depth": 2 },
+    "st2_ed1": { "kind": "egress-denial-1", "lengths": { "traceSeq": 1, "vis": 7 } },
+    "st2_ed2": { "kind": "egress-denial-2", "lengths": { "traceSeq": 1, "vis": 7 } },
+    "st2_ed6": { "kind": "egress-denial-6", "lengths": { "traceSeq": 1, "vis": 7 } }
   }
 }

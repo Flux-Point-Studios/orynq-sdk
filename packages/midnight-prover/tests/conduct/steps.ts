@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import {
   actionDigestHex, buildAllowlistRoot, MandateGuard, mandateCommitmentHex, MemoryGuardLog, processTraceSink, verdictOf,
-  type GuardAction, type GuardDecision, type GuardEvent, type MandateV1, type PaymentAction,
+  type GuardAction, type GuardDecision, type GuardEvent, type GuardEventVersion, type MandateV1, type PaymentAction,
 } from "@fluxpointstudios/orynq-sdk-conduct";
 import { addSpan, createTrace, type TraceEvent } from "@fluxpointstudios/orynq-sdk-process-trace";
 import { CLASSES, stepActionDigest, stepOpening } from "../../scripts/conduct/template.mjs";
@@ -90,10 +90,12 @@ export interface TracedStep {
 export const FIRST_TRACE_SEQ = 3;
 
 /**
- * Enforces the steps through one real guard whose sink appends to a MemoryGuardLog and then to a process-trace run. The
- * prior spend is tracked twice: by the harness's own per-window model and by the guard.
+ * Enforces the steps through one real guard, writing events of `eventVersion`, whose sink appends to a MemoryGuardLog and
+ * then to a process-trace run. The prior spend is tracked twice: by the harness's own per-window model and by the guard.
  */
-export async function traceWorld(world: StepWorld, steps: readonly { action: GuardAction; clock?: bigint }[], firstTraceSeq = FIRST_TRACE_SEQ): Promise<TracedStep[]> {
+export async function traceWorld(
+  world: StepWorld, steps: readonly { action: GuardAction; clock?: bigint }[], firstTraceSeq = FIRST_TRACE_SEQ, eventVersion: GuardEventVersion = 1,
+): Promise<TracedStep[]> {
   const log = new MemoryGuardLog();
   const run = await createTrace({ agentId: "conduct-steps" });
   run.nextSeq = firstTraceSeq;
@@ -102,7 +104,7 @@ export async function traceWorld(world: StepWorld, steps: readonly { action: Gua
   let traced: Pick<TracedStep, "guardEvent" | "event" | "rollBefore" | "rollAfter"> | undefined;
   const guard = new MandateGuard({
     mandate: world.mandate, counterpartyAllowlist: world.counterparties, ...(world.egress === undefined ? {} : { egressAllowlist: world.egress }),
-    history: "fresh", now: () => clock,
+    history: "fresh", now: () => clock, eventVersion,
     onEvent: async (guardEvent, previous) => {
       const head = log.append(guardEvent, previous);
       const rollBefore = run.rollingHash;
@@ -211,7 +213,7 @@ export interface WitnessMutation { readonly label: string; readonly value: StepW
  * bit flipped in its first and its last byte, and every flag of a path flipped. T-C05 holds its keys to the witnesses
  * the circuit reads.
  */
-export function stepMutations(o: StepOpening): Map<string, WitnessMutation[]> {
+export function stepMutations(o: Pick<StepOpening, "witnesses">): Map<string, WitnessMutation[]> {
   const table = new Map<string, WitnessMutation[]>();
   for (const [name, value] of Object.entries(o.witnesses)) {
     const out: WitnessMutation[] = [];
@@ -254,7 +256,7 @@ export const refusedByAssert = (result: string): boolean => result.startsWith("f
  * Every mutation of the table that no assert of `unit` refuses, with its outcome: one the circuit accepts, and one
  * only the generated binding turned away, which would say nothing about the circuit.
  */
-export async function acceptedMutations(o: StepOpening, table: ReadonlyMap<string, readonly WitnessMutation[]>, unit = STEPS_UNIT): Promise<string[]> {
+export async function acceptedMutations(o: Presented, table: ReadonlyMap<string, readonly WitnessMutation[]>, unit = STEPS_UNIT): Promise<string[]> {
   const accepted: string[] = [];
   for (const [name, mutations] of table) {
     for (const { label, value } of mutations) {

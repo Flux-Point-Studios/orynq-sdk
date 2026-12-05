@@ -217,4 +217,13 @@ const guardV2Review = [
   ["N18_empty_trace_refused", "events.ts", "  if (last === undefined) return undefined;", "  if (last === undefined) throw new Error(DEDICATED_TRACE);"],
 ];
 
-export const mutants = [...review, ...rereview, ...accounting, ...appendContract, ...skeptic, ...confirmedHead, ...endorsementControls, ...guardV2, ...guardV2Review];
+// Mandate v2: the v2 commitment covers the v2 roots, and a v2 mandate's roots are those of the lists its v1 roots commit.
+const mandateV2 = [
+  ["MV01_v2_commitment_omits_roots", "mandate-v2.ts", "body, counterparty, egress)).digest()", "body)).digest()"],
+  ["MV02_v2_issue_skips_counterparty_list", "mandate-v2.ts", "  if (!equalBytes(buildAllowlistRoot(counterparties), v1.counterpartyAllowlistRoot)) throw badRoot(\"the counterparty list does not hash to the mandate's counterparty root\");\n", ""],
+  ["MV03_v2_list_check_skipped", "mandate-v2.ts", "if (!equalBytes(expected.counterparty, counterparty) || !equalBytes(expected.egress, egress))", "if (false)"],
+  ["MV04_v2_zero_root_unpaired", "mandate-v2.ts", "  if (isZero(counterparty) !== isZero(v1.counterpartyAllowlistRoot)) throw badRoot(\"the counterparty v2 root must be zero exactly when the v1 root is\");\n", ""],
+  ["MV05_v2_tree_unwrapped", "allowlist.ts", "members.map(member => allowlistLeafV2(allowlistLeaf(member)))", "members.map(allowlistLeaf)"],
+];
+
+export const mutants = [...review, ...rereview, ...accounting, ...appendContract, ...skeptic, ...confirmedHead, ...endorsementControls, ...guardV2, ...guardV2Review, ...mandateV2];

@@ -978,5 +978,132 @@
     "zkir": true,
     "find": "assert(!complete, \"checkpoint replay complete\");",
     "replace": "assert(!complete && replayed < 18446744073709551615, \"checkpoint replay complete\");"
+  },
+  {
+    "id": "step2_no_recorded_decision",
+    "file": "steps2.generated.compact",
+    "zkir": true,
+    "find": "  assert(verdict == 4, \"recorded decision\");\n",
+    "replace": ""
+  },
+  {
+    "id": "step2_verdict_unbound",
+    "file": "steps2.generated.compact",
+    "find": "  assert(verdict == s.verdict, \"verdict mismatch\");\n  assert(verdict == 6, \"recorded decision\");\n",
+    "replace": "  assert(verdict == 6, \"recorded decision\");\n"
+  },
+  {
+    "id": "step2_no_action_digest_link",
+    "file": "steps2.generated.compact",
+    "find": "  assert(persistentHash<[Vector<32, Uint<8>>]>([actionBytes]) == persistentHash<[Bytes<32>]>([persistentHash<[Bytes<32>, Uint<8>, Bytes<32>, Uint<64>, Vector<32, Uint<8>>, Uint<64>]>([pad(32, \"orynq:conduct:guard:action:v2\"), 1, pad(32, \"\"), 0, partyBytes, tsValue])]), \"action digest link\");\n  const commitment = st2_ea_commitment();\n",
+    "replace": "  const commitment = st2_ea_commitment();\n"
+  },
+  {
+    "id": "step2_no_commitment_link",
+    "file": "steps2.generated.compact",
+    "find": "  const commitment = st2_pd1_commitment();\n  hexOfBytes(mandateCommitment, commitment);\n",
+    "replace": "  const commitment = st2_pd1_commitment();\n"
+  },
+  {
+    "id": "step2_window_index_unbound",
+    "file": "steps2.generated.compact",
+    "find": "  const window = st2_pd2_window();\n  windowOf(tsValue, enforcedAtValue, atoms.windowSeconds, window.q, window.r, window.rClock);\n",
+    "replace": "  const window = st2_pd2_window();\n"
+  },
+  {
+    "id": "step2_asset_unchecked",
+    "file": "steps2.generated.compact",
+    "find": "  const assetOk = persistentHash<[Vector<32, Uint<8>>]>([assetBytes]) == persistentHash<[Bytes<32>]>([atoms.assetDigest]);\n  const leaf = persistentHash<[Bytes<32>, Vector<32, Uint<8>>]>([pad(32, \"orynq:conduct:allowlist-leaf:v2\"), partyBytes]);\n  const path = st2_pa_path();\n",
+    "replace": "  const assetOk = true;\n  const leaf = persistentHash<[Bytes<32>, Vector<32, Uint<8>>]>([pad(32, \"orynq:conduct:allowlist-leaf:v2\"), partyBytes]);\n  const path = st2_pa_path();\n"
+  },
+  {
+    "id": "step2_member_unchecked",
+    "file": "steps2.generated.compact",
+    "find": "  const path = st2_pd4_path();\n  const memberOk = atoms.counterpartyRoot != pad(32, \"\") && allowlistRoot<2>(leaf, path) == atoms.counterpartyRoot;\n",
+    "replace": "  const path = st2_pd4_path();\n  const memberOk = true;\n"
+  },
+  {
+    "id": "window2_remainder_unchecked",
+    "file": "gadgets.compact",
+    "unit": "steps2",
+    "find": "assert(r < w && rClock < w, \"window remainder\");",
+    "replace": "assert(r < w, \"window remainder\");"
+  },
+  {
+    "id": "allowlist2_inactive_level_free",
+    "file": "gadgets.compact",
+    "unit": "steps2",
+    "find": "    assert(step.active || (!step.sibRight && step.sib == pad(32, \"\")), \"allowlist path not canonical\");\n",
+    "replace": ""
+  },
+  {
+    "id": "allowlist2_direction_ignored",
+    "file": "gadgets.compact",
+    "unit": "steps2",
+    "find": "const left = step.sibRight ? cur : step.sib;\n    const right = step.sibRight ? step.sib : cur;",
+    "replace": "const left = cur;\n    const right = step.sib;"
+  },
+  {
+    "id": "open2_no_hash_link",
+    "file": "steps2.generated.compact",
+    "find": "  const eventBytes = st2_pd3_eventBytes();\n  hexOfBytes(eventHex, eventBytes);\n  assert(persistentHash<[Vector<32, Uint<8>>]>([eventBytes]) == persistentHash<[Bytes<32>]>([eventHash]), \"event hash link\");\n",
+    "replace": "  const eventBytes = st2_pd3_eventBytes();\n  hexOfBytes(eventHex, eventBytes);\n"
+  },
+  {
+    "id": "state2_in_unchecked",
+    "file": "steps2.generated.compact",
+    "zkir": true,
+    "find": "  const state = st2_pa_state();\n  assert(stateOf(state.salt, state.windowIndex, state.spent, state.lastTimestamp, state.lastGuardClock) == s.stateIn, \"state opening\");\n",
+    "replace": "  const state = st2_pa_state();\n"
+  },
+  {
+    "id": "state2_salt_unbound",
+    "file": "steps2.generated.compact",
+    "zkir": true,
+    "find": "persistentHash<[Bytes<32>, Bytes<32>, Uint<64>, Uint<64>, Uint<64>, Uint<64>]>([pad(32, \"orynq:conduct:state:v2\"), salt, windowIndex, spent, lastTimestamp, lastGuardClock])",
+    "replace": "persistentHash<[Bytes<32>, Uint<64>, Uint<64>, Uint<64>, Uint<64>]>([pad(32, \"orynq:conduct:state:v2\"), windowIndex, spent, lastTimestamp, lastGuardClock])"
+  },
+  {
+    "id": "state2_out_unadvanced",
+    "file": "steps2.generated.compact",
+    "zkir": true,
+    "find": "  assert(stateOf(state.salt, window.q, (priorSpent + amountValue) as Uint<64>, tsValue, enforcedAtValue) == s.stateOut, \"state advance\");",
+    "replace": "  assert(stateOf(state.salt, state.windowIndex, state.spent, state.lastTimestamp, state.lastGuardClock) == s.stateOut, \"state advance\");"
+  },
+  {
+    "id": "state2_clock_unchecked",
+    "file": "steps2.generated.compact",
+    "find": "  const state = st2_pa_state();\n  assert(stateOf(state.salt, state.windowIndex, state.spent, state.lastTimestamp, state.lastGuardClock) == s.stateIn, \"state opening\");\n  assert(tsValue >= state.lastTimestamp && enforcedAtValue >= state.lastGuardClock, \"clock moved backwards\");\n",
+    "replace": "  const state = st2_pa_state();\n  assert(stateOf(state.salt, state.windowIndex, state.spent, state.lastTimestamp, state.lastGuardClock) == s.stateIn, \"state opening\");\n"
+  },
+  {
+    "id": "state2_ts_monotone_dropped",
+    "file": "steps2.generated.compact",
+    "find": "  const state = st2_pa_state();\n  assert(stateOf(state.salt, state.windowIndex, state.spent, state.lastTimestamp, state.lastGuardClock) == s.stateIn, \"state opening\");\n  assert(tsValue >= state.lastTimestamp && enforcedAtValue >= state.lastGuardClock, \"clock moved backwards\");\n",
+    "replace": "  const state = st2_pa_state();\n  assert(stateOf(state.salt, state.windowIndex, state.spent, state.lastTimestamp, state.lastGuardClock) == s.stateIn, \"state opening\");\n  assert(enforcedAtValue >= state.lastGuardClock, \"clock moved backwards\");\n"
+  },
+  {
+    "id": "state2_window_backwards_unchecked",
+    "file": "steps2.generated.compact",
+    "find": "  const state = st2_pa_state();\n  assert(stateOf(state.salt, state.windowIndex, state.spent, state.lastTimestamp, state.lastGuardClock) == s.stateIn, \"state opening\");\n  assert(tsValue >= state.lastTimestamp && enforcedAtValue >= state.lastGuardClock, \"clock moved backwards\");\n  assert(window.q >= state.windowIndex, \"window moved backwards\");\n",
+    "replace": "  const state = st2_pa_state();\n  assert(stateOf(state.salt, state.windowIndex, state.spent, state.lastTimestamp, state.lastGuardClock) == s.stateIn, \"state opening\");\n  assert(tsValue >= state.lastTimestamp && enforcedAtValue >= state.lastGuardClock, \"clock moved backwards\");\n"
+  },
+  {
+    "id": "member2_leaf_unwrapped",
+    "file": "steps2.generated.compact",
+    "find": "  const leaf = persistentHash<[Bytes<32>, Vector<32, Uint<8>>]>([pad(32, \"orynq:conduct:allowlist-leaf:v2\"), partyBytes]);\n  const path = st2_pa_path();\n",
+    "replace": "  const leaf = partyBytes as Bytes<32>;\n  const path = st2_pa_path();\n"
+  },
+  {
+    "id": "member2_unwrapped_zero_root",
+    "file": "steps2.generated.compact",
+    "find": "  const leaf = persistentHash<[Bytes<32>, Vector<32, Uint<8>>]>([pad(32, \"orynq:conduct:allowlist-leaf:v2\"), partyBytes]);\n  const path = st2_pa_path();\n  const memberOk = atoms.counterpartyRoot != pad(32, \"\") && allowlistRoot<2>(leaf, path) == atoms.counterpartyRoot;\n",
+    "replace": "  const leaf = partyBytes as Bytes<32>;\n  const path = st2_pa_path();\n  const memberOk = allowlistRoot<2>(leaf, path) == atoms.counterpartyRoot;\n"
+  },
+  {
+    "id": "member2_zero_root_unchecked",
+    "file": "steps2.generated.compact",
+    "find": "  const path = st2_pa_path();\n  const memberOk = atoms.counterpartyRoot != pad(32, \"\") && allowlistRoot<2>(leaf, path) == atoms.counterpartyRoot;\n",
+    "replace": "  const path = st2_pa_path();\n  const memberOk = allowlistRoot<2>(leaf, path) == atoms.counterpartyRoot;\n"
   }
 ]

@@ -29,16 +29,17 @@ describe("conduct circuit pins", () => {
     for (const path of sources) expect(pins().sources[path], path).toBe(sha256(path));
   });
 
-  it("pin exactly the predicate, openings, steps and replay units, and one provable circuit per verdict and compiled class", () => {
-    const { openings: { events, mandates }, steps } = JSON.parse(readFileSync(join(pkg, "circuits/conduct/classes.json"), "utf8"));
-    expect(Object.keys(pins().units)).toEqual(["predicate", "openings", "steps", "replay"]);
+  it("pin exactly the predicate, openings, steps, steps2 and replay units, and one provable circuit per verdict and compiled class", () => {
+    const { openings: { events, mandates }, steps, steps2 } = JSON.parse(readFileSync(join(pkg, "circuits/conduct/classes.json"), "utf8"));
+    expect(Object.keys(pins().units)).toEqual(["predicate", "openings", "steps", "steps2", "replay"]);
     expect(Object.keys(pins().units.predicate!.circuits)).toEqual(["check_verdict"]);
     expect(Object.keys(pins().units.openings!.circuits)).toEqual([...Object.keys(events), ...Object.keys(mandates)].sort());
     expect(Object.keys(pins().units.steps!.circuits)).toEqual(Object.keys(steps).sort());
+    expect(Object.keys(pins().units.steps2!.circuits)).toEqual(Object.keys(steps2).sort());
     expect(Object.keys(pins().units.replay!.circuits)).toEqual([...REPLAY_V1_CLASSES].sort());
   });
 
-  it.each(["predicate", "openings", "steps", "replay"])("the compiled %s unit under test carries the pinned ZKIR", unit => {
+  it.each(["predicate", "openings", "steps", "steps2", "replay"])("the compiled %s unit under test carries the pinned ZKIR", unit => {
     for (const [name, pin] of Object.entries(pins().units[unit]!.circuits)) {
       const ir = relative(pkg, join(unitDir(unit), `zkir/${name}.zkir`));
       expect(existsSync(join(pkg, ir)), "conduct circuits not compiled: run pnpm --filter @fluxpointstudios/orynq-sdk-midnight-prover build:conduct").toBe(true);
@@ -55,7 +56,7 @@ describe("conduct circuit pins", () => {
 
   // compile-conduct writes this only after an unexported recompile yielded identical ZKIR; it refuses otherwise, which
   // compile-conduct.test.ts exercises with a perturbing compiler.
-  it.each(["predicate", "openings", "steps"])("T-A15: pin that exporting the %s unit's pure circuits leaves its provable circuits' ZKIR unchanged", unit => {
+  it.each(["predicate", "openings", "steps", "steps2"])("T-A15: pin that exporting the %s unit's pure circuits leaves its provable circuits' ZKIR unchanged", unit => {
     expect(pins().units[unit]!.pureExportInvariant).toBe(true);
   });
 
@@ -92,8 +93,8 @@ describe("the bench pins and the sizes the README states", () => {
   });
 
   // The README's tables are written from the pins; a re-pin that moves a size must move its row.
-  it("the README states the pinned k, rows and hash count of every step and bench circuit, and the two sizes its comparisons start from", () => {
-    const stated = [...Object.entries(pins().units.steps!.circuits), ...Object.values(benchPins().groups).flatMap(({ circuits }) => Object.entries(circuits))];
+  it("the README states the pinned k, rows and hash count of every step, v2 step and bench circuit, and the two sizes its comparisons start from", () => {
+    const stated = [...Object.entries(pins().units.steps!.circuits), ...Object.entries(pins().units.steps2!.circuits), ...Object.values(benchPins().groups).flatMap(({ circuits }) => Object.entries(circuits))];
     expect(stated.length).toBeGreaterThan(30);
     const missing = stated.filter(([name, pin]) => !new RegExp(String.raw`^\| \`${name}\` \| [^|]+ \| ${pin.k} \| ${grouped(pin.rows)} \| ${pin.ops.persistent_hash} \|$`, "m").test(readme)).map(([name]) => name);
     expect(missing).toEqual([]);

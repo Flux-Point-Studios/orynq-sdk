@@ -46,6 +46,7 @@ function predicateCopy(): string {
   editPins(root, pins => {
     delete pins.units.openings;
     delete pins.units.steps;
+    delete pins.units.steps2;
     delete pins.units.replay;
   });
   return root;
@@ -115,7 +116,7 @@ describe("compile-conduct refusals", () => {
   ])("rejects %s with the usage text", (_label, args) => {
     const result = compile(packageCopy(), args);
     expect(result.status).not.toBe(0);
-    expect(result.stderr).toContain("usage: compile-conduct.mjs --write|--check [--units predicate,openings,steps,replay,mutants,reference | --units bench[:group],...]");
+    expect(result.stderr).toContain("usage: compile-conduct.mjs --write|--check [--units predicate,openings,steps,steps2,replay,mutants,reference | --units bench[:group],...]");
   });
 
   it("rejects an unknown unit", () => {
@@ -204,6 +205,9 @@ describe("compile-conduct regenerates the opening circuits from the template and
     ["a step class added to classes.json", "circuits/conduct/classes.json", (text: string) => text.replace('"st_ed6": {', '"st_ed6_copy": { "kind": "egress-denial-6", "lengths": { "destination": 5, "ts": 1, "enforcedAt": 1, "dataSeq": 1, "traceSeq": 1, "vis": 7 }, "cbor": { "ts": 0 } },\n    "st_ed6": {')],
     ["a step class's depth changed", "circuits/conduct/classes.json", (text: string) => text.replace('"cbor": { "ts": 0 }, "depth": 2 }', '"cbor": { "ts": 0 }, "depth": 3 }')],
     ["a hand edit of the generated steps", "circuits/conduct/steps.generated.compact", (text: string) => text.replace('assert(verdict == 4, "recorded decision");', 'assert(verdict == 4 || verdict == 0, "recorded decision");')],
+    ["a v2 step class added to classes.json", "circuits/conduct/classes.json", (text: string) => text.replace('"st2_ed6": {', '"st2_ed6_copy": { "kind": "egress-denial-6", "lengths": { "traceSeq": 2, "vis": 7 } },\n    "st2_ed6": {')],
+    ["a v2 template constant changed", "circuits/conduct/templates/guard-event-v2.json", (text: string) => text.replace('\\",\\"asset\\":\\"', '\\",\\"Asset\\":\\"')],
+    ["a hand edit of the generated v2 steps", "circuits/conduct/steps2.generated.compact", (text: string) => text.replace('assert(verdict == 4, "recorded decision");', 'assert(verdict == 4 || verdict == 0, "recorded decision");')],
   ])("refuses %s until --write regenerates them", (_label, path, edit) => {
     const root = packageCopy();
     editFile(root, path, edit);
@@ -320,7 +324,7 @@ function openingsCopy(): string {
   const root = packageCopy();
   const classes = join(root, "circuits/conduct/classes.json");
   const { openings } = JSON.parse(readFileSync(classes, "utf8"));
-  writeFileSync(classes, JSON.stringify({ openings: { events: {}, mandates: { m_step: openings.mandates.m_step } }, steps: {} }));
+  writeFileSync(classes, JSON.stringify({ openings: { events: {}, mandates: { m_step: openings.mandates.m_step } }, steps: {}, steps2: {} }));
   writeFileSync(join(root, "circuits/conduct/mutants.json"), "[]\n");
   rmSync(join(root, "circuits/conduct/pins.json"));
   return root;
@@ -331,7 +335,18 @@ function stepsCopy(): string {
   const root = packageCopy();
   const classes = join(root, "circuits/conduct/classes.json");
   const { steps } = JSON.parse(readFileSync(classes, "utf8"));
-  writeFileSync(classes, JSON.stringify({ openings: { events: {}, mandates: {} }, steps: { st_ed6: steps.st_ed6 } }));
+  writeFileSync(classes, JSON.stringify({ openings: { events: {}, mandates: {} }, steps: { st_ed6: steps.st_ed6 }, steps2: {} }));
+  writeFileSync(join(root, "circuits/conduct/mutants.json"), "[]\n");
+  rmSync(join(root, "circuits/conduct/pins.json"));
+  return root;
+}
+
+// A copy whose steps2 unit compiles the one deny-all v2 step class and pins nothing.
+function steps2Copy(): string {
+  const root = packageCopy();
+  const classes = join(root, "circuits/conduct/classes.json");
+  const { steps2 } = JSON.parse(readFileSync(classes, "utf8"));
+  writeFileSync(classes, JSON.stringify({ openings: { events: {}, mandates: {} }, steps: {}, steps2: { st2_ed6: steps2.st2_ed6 } }));
   writeFileSync(join(root, "circuits/conduct/mutants.json"), "[]\n");
   rmSync(join(root, "circuits/conduct/pins.json"));
   return root;
@@ -352,6 +367,10 @@ const EXPORTING_UNITS = [
   {
     unit: "steps", entry: "steps.generated.compact", circuit: "st_ed6", args: ["--write", "--units", "steps"], done: "Compiled and pinned conduct circuits", copy: stepsCopy,
     demote: (root: string) => editFile(root, "scripts/conduct/template.mjs", text => text.replace("of STEP_PROBES) out.push(`export pure circuit ${name}(", "of STEP_PROBES) out.push(`pure circuit ${name}(")),
+  },
+  {
+    unit: "steps2", entry: "steps2.generated.compact", circuit: "st2_ed6", args: ["--write", "--units", "steps2"], done: "Compiled and pinned conduct circuits", copy: steps2Copy,
+    demote: (root: string) => editFile(root, "scripts/conduct/template.mjs", text => text.replace("of STEP2_PROBES) out.push(`export pure circuit ${name}(", "of STEP2_PROBES) out.push(`pure circuit ${name}(")),
   },
 ];
 

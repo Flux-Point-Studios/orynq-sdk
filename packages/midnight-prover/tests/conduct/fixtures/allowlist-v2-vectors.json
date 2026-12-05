@@ -1,0 +1,133 @@
+{
+  "description": "conduct v2 allowlist known answers: each member's v1 leaf and v2 wrapped leaf, and the v2 root, computed by allowlist-v2-vectors.py with Python hashlib alone, not by the code under test.",
+  "cases": [
+    {
+      "members": [],
+      "leaves": {},
+      "root": "0000000000000000000000000000000000000000000000000000000000000000"
+    },
+    {
+      "members": [
+        "supplier"
+      ],
+      "leaves": {
+        "supplier": {
+          "v1": "ad30b16c92160ae29cf39bb68be4ce8f1cddc682bbaf8df3e402ed511cc5b4de",
+          "v2": "8c25a5bd4c7d4990f4bc2581f527b441a36e326fad3e8e10f3398a5c9c312cc4"
+        }
+      },
+      "root": "8c25a5bd4c7d4990f4bc2581f527b441a36e326fad3e8e10f3398a5c9c312cc4"
+    },
+    {
+      "members": [
+        "acme",
+        "beta"
+      ],
+      "leaves": {
+        "acme": {
+          "v1": "b418e42512649913c229bda75fc0361bef19ba78dc9d772a1ba2b16716fb7140",
+          "v2": "16d2460a0eb66a3773e7d2f69fc43de714f7479f24098c71514bca50d4ba5606"
+        },
+        "beta": {
+          "v1": "8d6e29a8906fb68c65ea864bf3c3a8348d648cefdc1ac80bc8215bd04f1b1177",
+          "v2": "e5be75c43e134f343cef728f6c71253359365572f59795e2a472a4f5d7eda289"
+        }
+      },
+      "root": "765968811776065a19234dbf932962f6fe8b442011da9ae75e1d5b32e4f2ba4c"
+    },
+    {
+      "members": [
+        "acme",
+        "beta",
+        "cafe"
+      ],
+      "leaves": {
+        "acme": {
+          "v1": "b418e42512649913c229bda75fc0361bef19ba78dc9d772a1ba2b16716fb7140",
+          "v2": "16d2460a0eb66a3773e7d2f69fc43de714f7479f24098c71514bca50d4ba5606"
+        },
+        "beta": {
+          "v1": "8d6e29a8906fb68c65ea864bf3c3a8348d648cefdc1ac80bc8215bd04f1b1177",
+          "v2": "e5be75c43e134f343cef728f6c71253359365572f59795e2a472a4f5d7eda289"
+        },
+        "cafe": {
+          "v1": "8c2636e96c39357622571f6388287284fde68845062a33bb3a8356b70b4f2f37",
+          "v2": "b7352bf3fb4fb4e3fe4d14589eaa3753290e0654c33a77554d521024c2ace1e5"
+        }
+      },
+      "root": "dc95ca5322804cd4210eafd45f0ac571a33b1033084674502bd62df316ae9ca1"
+    },
+    {
+      "members": [
+        "api1",
+        "api2",
+        "api3"
+      ],
+      "leaves": {
+        "api1": {
+          "v1": "ef889f70cbb92de053ff392a1f2eb51d3f3ffb00c4eb4d3a453f22800b02aaea",
+          "v2": "fcc85db2a1f11afc7c2e1500d8f356a10c974e8956578b63daaf6efb044285d3"
+        },
+        "api2": {
+          "v1": "628e047789dadf53fe5484552de7f5da2fc67ede57f3d28d7c1a65469d00b9fb",
+          "v2": "b1a91fc7d1baeb68c06b81d3ce63f136492ab76ce577dab295021486c02d6282"
+        },
+        "api3": {
+          "v1": "df6d547f3658fef30b0724e69805cf8ca761b88f03d0b8b10ac1642e3c335a6a",
+          "v2": "13491b61f9f1bb7727225d96d5e1f669592d49eaed7a5395e20163e76960fe0d"
+        }
+      },
+      "root": "f16efda7536a26097bdcef296285f2b947b54df46f85f1bca1d555b9a6bc5a48"
+    },
+    {
+      "members": [
+        "acme",
+        "beta",
+        "cafe",
+        "dove",
+        "eagle"
+      ],
+      "leaves": {
+        "acme": {
+          "v1": "b418e42512649913c229bda75fc0361bef19ba78dc9d772a1ba2b16716fb7140",
+          "v2": "16d2460a0eb66a3773e7d2f69fc43de714f7479f24098c71514bca50d4ba5606"
+        },
+        "beta": {
+          "v1": "8d6e29a8906fb68c65ea864bf3c3a8348d648cefdc1ac80bc8215bd04f1b1177",
+          "v2": "e5be75c43e134f343cef728f6c71253359365572f59795e2a472a4f5d7eda289"
+        },
+        "cafe": {
+          "v1": "8c2636e96c39357622571f6388287284fde68845062a33bb3a8356b70b4f2f37",
+          "v2": "b7352bf3fb4fb4e3fe4d14589eaa3753290e0654c33a77554d521024c2ace1e5"
+        },
+        "dove": {
+          "v1": "beeb410c54dbbfa690997dc7e0a6a9dbe6aa7825ead11ce22a21ebd1c082475d",
+          "v2": "f6794e6b55797cd27768f1d029cec86def5a63a29a86bd33e4a990bf15a68798"
+        },
+        "eagle": {
+          "v1": "4e7f441b87667aee1f6a2b5efeeb62fd46500b7351998ee951f40d9459563c12",
+          "v2": "c295e01e0666bcdcfaaa289d2d29df9d97749ae1b20dc214aa6f3ca78fe2c309"
+        }
+      },
+      "root": "fa9c0cd837fec8cc806b1ca0bfe632f3bf3031c0299e94d9e568f1443e3353c3"
+    },
+    {
+      "members": [
+        "商户-🚀",
+        "acme",
+        "acme"
+      ],
+      "leaves": {
+        "商户-🚀": {
+          "v1": "61d911cf49b2664342c8d3c8d8cfa8d5e8452a15fa750c6c788b924b8f04f8a8",
+          "v2": "193c75bee000edc2446fd9964e206bb1ac640bd613d8eec067d0d66dba24a13e"
+        },
+        "acme": {
+          "v1": "b418e42512649913c229bda75fc0361bef19ba78dc9d772a1ba2b16716fb7140",
+          "v2": "16d2460a0eb66a3773e7d2f69fc43de714f7479f24098c71514bca50d4ba5606"
+        }
+      },
+      "root": "b1452833398c468721fc6451b7a62b9c83d31ad8e4928e8f4fbdcc18f5fa5d96"
+    }
+  ]
+}

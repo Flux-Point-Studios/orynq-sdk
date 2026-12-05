@@ -18,9 +18,21 @@ export type {
 export {
   ALLOWLIST_LEAF_DOMAIN,
   ALLOWLIST_NODE_DOMAIN,
+  ALLOWLIST_LEAF_V2_DOMAIN,
   allowlistLeaf,
+  allowlistLeafV2,
   buildAllowlistRoot,
+  buildAllowlistRootV2,
 } from "./allowlist.js";
+export {
+  checkMandateV2Lists,
+  issueMandateV2,
+  MANDATE_V2_COMMITMENT_DOMAIN,
+  mandateCommitmentV2,
+  mandateCommitmentV2Hex,
+  validateMandateV2,
+} from "./mandate-v2.js";
+export type { MandateAllowlists, MandateV2 } from "./mandate-v2.js";
 export {
   bytesToHex,
   compareBytes,

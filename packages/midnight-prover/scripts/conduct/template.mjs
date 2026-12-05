@@ -12,11 +12,13 @@ import { isDeepStrictEqual } from "node:util";
  * @typedef {{ active: boolean, sibRight: boolean, sib: Uint8Array }} PathLevel
  * @typedef {{ notBefore: bigint, notAfter: bigint, assetDigest: Uint8Array, capAmount: bigint, windowSeconds: bigint, egressMode: bigint, counterpartyRoot: Uint8Array, egressRoot: Uint8Array }} StepAtoms
  * @typedef {{ q: bigint, r: bigint, rClock: bigint }} StepWindow
+ * @typedef {{ salt: Uint8Array, windowIndex: bigint, spent: bigint, lastTimestamp: bigint, lastGuardClock: bigint }} StepState
  */
 
 const circuits = new URL("../../circuits/conduct/", import.meta.url);
 const readJson = path => JSON.parse(readFileSync(new URL(path, circuits), "utf8"));
 export const TEMPLATE = readJson("templates/guard-event-v1.json");
+export const TEMPLATE_V2 = readJson("templates/guard-event-v2.json");
 export const CLASSES = readJson("classes.json");
 
 // Adjacent constants, strings or byte arrays, merge and empty ones drop, so parts alternate constants and values.
@@ -31,37 +33,41 @@ function merged(parts) {
   return out;
 }
 
-function denial(segments, reason, rule) {
-  const { insertAfter, insert } = TEMPLATE.denial;
-  const [actionType, denialType] = [TEMPLATE.types.action, TEMPLATE.types.denial].map(type => `"type":"${type}"`);
+function denial(template, segments, reason, rule) {
+  const { insertAfter, insert } = template.denial;
+  const [actionType, denialType] = [template.types.action, template.types.denial].map(type => `"type":"${type}"`);
   const at = segments.findIndex(s => s.v === insertAfter);
   const typed = segments.map(s => (s.c?.includes(actionType) ? { c: s.c.replace(actionType, denialType) } : s));
   return merged([...typed.slice(0, at + 1), { c: insert.replace("{reason}", reason).replace("{rule}", rule) }, ...typed.slice(at + 1)]);
 }
 
 /**
- * Every guard event kind, as its canonical segments: `{c}` constants and `{v, lex, max?, nonzero?}` values.
+ * Every guard event kind of a template, v1 unless another is given, as its canonical segments: `{c}` constants and
+ * `{v, lex, max?, nonzero?}` values.
+ * @param {typeof TEMPLATE} [template]
  * @returns {Record<string, Segment[]>}
  */
-export function expandKinds() {
+export function expandKinds(template = TEMPLATE) {
   /** @type {Record<string, Segment[]>} */
   const kinds = {};
-  for (const [action, segments] of Object.entries(TEMPLATE.actions)) {
+  for (const [action, segments] of Object.entries(template.actions)) {
     kinds[`${action}-action`] = merged(segments);
-    const reasons = Object.entries(TEMPLATE.reasons).filter(([, r]) => r.actions.includes(action)).sort(([, a], [, b]) => a.code - b.code);
-    for (const [reason, { code, rule }] of reasons) kinds[`${action}-denial-${code}`] = denial(segments, reason, rule);
+    const reasons = Object.entries(template.reasons).filter(([, r]) => r.actions.includes(action)).sort(([, a], [, b]) => a.code - b.code);
+    for (const [reason, { code, rule }] of reasons) kinds[`${action}-denial-${code}`] = denial(template, segments, reason, rule);
   }
   return kinds;
 }
 
 const KINDS = expandKinds();
+const KINDS_V2 = expandKinds(TEMPLATE_V2);
 
+const specsOf = (kinds, kind) => new Map(kinds[kind].filter(s => s.v !== undefined).map(s => [s.v, s]));
 /**
- * The value segments of a guard event kind, each once, keyed by value name.
+ * The value segments of a v1 guard event kind, each once, keyed by value name.
  * @param {string} kind
  * @returns {Map<string, Segment>}
  */
-export const valueSpecs = kind => new Map(KINDS[kind].filter(s => s.v !== undefined).map(s => [s.v, s]));
+export const valueSpecs = kind => specsOf(KINDS, kind);
 
 const refuse = (code, message) => {
   throw new Error(`${code}: ${message}`);
@@ -83,6 +89,7 @@ const ISO_EXPANDED_YEAR = new RegExp(`^[+-][0-9]{6}${ISO_AFTER_YEAR}`);
 // integer trace sequence of 2^53 or more and an ISO time of an expanded year have their own codes.
 const LEXICAL = {
   dec64: (v, s) => /^(0|[1-9][0-9]*)$/.test(v) && v.length <= s.max && BigInt(v) < U64_LIMIT && !(s.nonzero && v === "0") || "OUT_OF_CLASS",
+  dec20: (v, s) => /^[0-9]{20}$/.test(v) && BigInt(v) < U64_LIMIT && !(s.nonzero && BigInt(v) === 0n) || "OUT_OF_CLASS",
   dec53: v => /^(0|[1-9][0-9]{0,15})$/.test(v) && Number.isSafeInteger(Number(v)) || (Number.isInteger(Number(v)) && Number(v) >= 2 ** 53 ? "TRACE_SEQ_UNSAFE" : "OUT_OF_CLASS"),
   str: (v, s) => (JSON.stringify(v) !== `"${v}"` ? "ESCAPED_STRING" : v.length > 0 && Buffer.byteLength(v, "utf8") <= s.max || "OUT_OF_CLASS"),
   hex64: v => /^[0-9a-f]{64}$/.test(v) || "OUT_OF_CLASS",
@@ -90,26 +97,20 @@ const LEXICAL = {
   iso24: v => ISO24.test(v) || (ISO_EXPANDED_YEAR.test(v) ? "ISO_OUT_OF_RANGE" : "OUT_OF_CLASS"),
   vis: v => ["public", "private", "secret"].includes(v) || "OUT_OF_CLASS",
 };
-const FIXED_WIDTHS = { hex64: 64, uuid: 36, iso24: 24 };
+const FIXED_WIDTHS = { dec20: 20, hex64: 64, uuid: 36, iso24: 24 };
 
-/**
- * The kind of a process-trace guard event, its value segments keyed by the template's value names, and the byte
- * lengths that select its class. Throws `<CODE>: <reason>` for an event outside every class.
- * @param {unknown} event
- * @returns {ClassifiedEvent}
- */
-export function classify(event) {
+function classifyWith(template, kinds, event) {
   const { hash: _hash, ...body } = event ?? {};
-  if (!hasKeys(body, EVENT_KEYS) || body.kind !== "custom" || body.eventType !== TEMPLATE.types.event) refuse("UNKNOWN_SHAPE", "not a process-trace guard event");
+  if (!hasKeys(body, EVENT_KEYS) || body.kind !== "custom" || body.eventType !== template.types.event) refuse("UNKNOWN_SHAPE", "not a process-trace guard event");
   const { data } = body;
-  const denied = data?.type === TEMPLATE.types.denial;
-  if (!denied && data?.type !== TEMPLATE.types.action) refuse("UNKNOWN_SHAPE", "unknown guard event type");
+  const denied = data?.type === template.types.denial;
+  if (!denied && data?.type !== template.types.action) refuse("UNKNOWN_SHAPE", "unknown guard event type");
   if (!hasKeys(data, denied ? [...DATA_KEYS, "reason", "rule"] : DATA_KEYS)) refuse("UNKNOWN_SHAPE", "guard event data keys");
   const { action } = data;
   if (!Object.hasOwn(ACTION_KEYS, action?.kind) || !hasKeys(action, ACTION_KEYS[action.kind]) || data.actionKind !== action.kind) refuse("UNKNOWN_SHAPE", "guard action keys");
   let kind = `${action.kind}-action`;
   if (denied) {
-    const reason = Object.hasOwn(TEMPLATE.reasons, data.reason) ? TEMPLATE.reasons[data.reason] : undefined;
+    const reason = Object.hasOwn(template.reasons, data.reason) ? template.reasons[data.reason] : undefined;
     if (!reason?.actions.includes(action.kind) || data.rule !== reason.rule) refuse("UNKNOWN_SHAPE", "unknown denial reason or rule");
     kind = `${action.kind}-denial-${reason.code}`;
   }
@@ -121,7 +122,7 @@ export function classify(event) {
   };
   /** @type {Record<string, number>} */
   const lengths = {};
-  for (const segment of valueSpecs(kind).values()) {
+  for (const segment of specsOf(kinds, kind).values()) {
     const value = values[segment.v];
     if (typeof value !== "string") refuse("UNKNOWN_SHAPE", `${segment.v} is not a string`);
     const verdict = LEXICAL[segment.lex](value, segment);
@@ -131,6 +132,22 @@ export function classify(event) {
   if (data.timestamp !== action.timestamp) refuse("TS_MISMATCH", "guard data timestamp differs from the action timestamp");
   return { kind, values, lengths };
 }
+
+/**
+ * The kind of a process-trace v1 guard event, its value segments keyed by the template's value names, and the byte
+ * lengths that select its class. Throws `<CODE>: <reason>` for an event outside every class.
+ * @param {unknown} event
+ * @returns {ClassifiedEvent}
+ */
+export const classify = event => classifyWith(TEMPLATE, KINDS, event);
+
+/**
+ * The kind of a process-trace v2 guard event (orynq.conduct.guard.v2), its value segments and the lengths that select
+ * its class: the trace sequence's and the visibility's, the only values of no fixed width. Throws as `classify` does.
+ * @param {unknown} event
+ * @returns {ClassifiedEvent}
+ */
+export const classifyV2 = event => classifyWith(TEMPLATE_V2, KINDS_V2, event);
 
 /**
  * The compiled opening circuit for a classified event.
@@ -148,6 +165,12 @@ export function eventClass({ kind, lengths }) {
  * @type {(classified: Pick<ClassifiedEvent, "kind" | "values">) => string}
  */
 export const render = ({ kind, values }) => KINDS[kind].map(s => s.c ?? values[s.v]).join("");
+
+/**
+ * The domain-prefixed preimage of a classified v2 event.
+ * @type {(classified: Pick<ClassifiedEvent, "kind" | "values">) => string}
+ */
+export const renderV2 = ({ kind, values }) => KINDS_V2[kind].map(s => s.c ?? values[s.v]).join("");
 
 const utf8 = text => new TextEncoder().encode(text);
 const sha256 = (...parts) => {
@@ -225,7 +248,7 @@ const opened = kind => valueNames(kind).filter(name => Object.hasOwn(STATEMENT, 
 export const eventSegments = ({ kind, values }) => Object.fromEntries(valueNames(kind).map(name => [name, utf8(values[name])]));
 
 const concat = parts => Uint8Array.from(parts.flatMap(part => [...part]));
-const preimageOf = (kind, segments) => concat(KINDS[kind].map(s => (s.c === undefined ? segments[s.v] : utf8(s.c))));
+const preimageOf = (kind, segments, kinds = KINDS) => concat(kinds[kind].map(s => (s.c === undefined ? segments[s.v] : utf8(s.c))));
 
 /**
  * The witnesses and statement that open `segments` in the event class `circuit` after the rolling hash `prevRollHex`.
@@ -541,10 +564,40 @@ const IDLE_LEVEL = () => ({ active: false, sibRight: false, sib: new Uint8Array(
  * @param {number} depth
  * @returns {{ path: PathLevel[], root: Uint8Array }}
  */
-export function allowlistPath(members, member, depth) {
-  let level = [...new Map(members.map(leafOf).map(leaf => [hexOf(leaf), leaf])).values()].sort((a, b) => Buffer.compare(a, b));
+export const allowlistPath = (members, member, depth) => treePath(members.map(leafOf), leafOf(member), depth);
+
+const ALLOWLIST_LEAF_V2_DOMAIN = "orynq:conduct:allowlist-leaf:v2";
+
+/**
+ * The v2 allowlist leaf of a member's v1 leaf: SHA-256 over the zero-padded `orynq:conduct:allowlist-leaf:v2` and the
+ * leaf. A v2 step walks this wrap of the party leaf its event carries, so a value that is no wrap, such as a node, the
+ * root or zero bytes, reaches no root as a member.
+ * @param {Uint8Array} leaf
+ * @returns {Uint8Array}
+ */
+export const allowlistLeafV2 = leaf => sha256(padded32(ALLOWLIST_LEAF_V2_DOMAIN), leaf);
+const leafV2Of = member => allowlistLeafV2(leafOf(member));
+
+/**
+ * The path of `member` through the v2 allowlist tree of `members`: the v1 tree over the members' v2 leaves.
+ * @param {readonly string[]} members
+ * @param {string} member
+ * @param {number} depth
+ * @returns {{ path: PathLevel[], root: Uint8Array }}
+ */
+export const allowlistPathV2 = (members, member, depth) => treePath(members.map(leafV2Of), leafV2Of(member), depth);
+
+/**
+ * The root of the v2 allowlist tree of `members`, 32 zero bytes for an empty list.
+ * @param {readonly string[]} members
+ * @returns {Uint8Array}
+ */
+export const allowlistRootV2 = members => (members.length === 0 ? new Uint8Array(32) : allowlistPathV2(members, members[0], 64).root);
+
+function treePath(leaves, ownLeaf, depth) {
+  let level = [...new Map(leaves.map(leaf => [hexOf(leaf), leaf])).values()].sort((a, b) => Buffer.compare(a, b));
   if (level.length > 2 ** depth) refuse("ALLOWLIST_TOO_DEEP", `a list of ${level.length} members needs more than ${depth} levels`);
-  const own = hexOf(leafOf(member));
+  const own = hexOf(ownLeaf);
   let at = level.findIndex(leaf => hexOf(leaf) === own);
   if (at < 0) refuse("NOT_A_MEMBER", "the allowlist does not hold the party");
   const path = [];
@@ -585,6 +638,20 @@ function actionCbor(circuit, segments) {
  */
 export const stepActionDigest = (circuit, segments) => utf8(hexOf(sha256(utf8(ACTION_DIGEST_DOMAIN), Uint8Array.from(actionCbor(circuit, segments)))));
 
+const padded32 = text => {
+  const out = new Uint8Array(32);
+  out.set(utf8(text));
+  return out;
+};
+// K over a mandate commitment and the atoms a step reads, in K's order under the given domain.
+const atomsCommitment = (domain, commitment, atoms) => sha256(padded32(domain), commitment,
+  ...ATOM_FIELDS.map(([name, type]) => (type === "Bytes<32>" ? atoms[name] : type === "Uint<8>" ? Uint8Array.of(Number(atoms[name] & 0xffn)) : le8(atoms[name]))));
+// The spend window of an action time and its guard clock, as the circuit splits them; a value outside uint64 reads as 0.
+const windowSplit = (ts, clock, width) => {
+  const q = width === 0n ? 0n : u64(ts) / width;
+  return { q, r: u64(ts - q * width), rClock: u64(clock - q * width) };
+};
+
 // The bytes 64 hex digits encode, read with the circuit's own nibble arithmetic.
 const hexDecoded = hex => Uint8Array.from({ length: 32 }, (_, i) => Number((nibbles(hex.subarray(2 * i, 2 * i + 1)) * 16n + nibbles(hex.subarray(2 * i + 1, 2 * i + 2))) & 0xffn));
 
@@ -604,14 +671,11 @@ export function stepOpening(circuit, segments, prevRollHex, context) {
   const { atoms, priorSpent } = context;
   const eventHex = utf8(hexOf(sha256(preimageOf(kind, segments))));
   const commitment = context.commitment ?? hexDecoded(segments.mandateCommitment);
-  const domain = new Uint8Array(32);
-  domain.set(utf8(ATOMS_DOMAIN));
-  const k = sha256(domain, commitment, ...ATOM_FIELDS.map(([name, type]) => (type === "Bytes<32>" ? atoms[name] : type === "Uint<8>" ? Uint8Array.of(Number(atoms[name] & 0xffn)) : le8(atoms[name]))));
-  const [ts, clock, width] = [decimal(segments.ts), decimal(segments.enforcedAt), atoms.windowSeconds];
-  const q = width === 0n ? 0n : u64(ts) / width;
-  const window = context.window ?? { q, r: u64(ts - q * width), rClock: u64(clock - q * width) };
+  const [ts, clock] = [decimal(segments.ts), decimal(segments.enforcedAt)];
+  const window = context.window ?? windowSplit(ts, clock, atoms.windowSeconds);
   const statement = {
-    prevRollHex: utf8(prevRollHex), rollAfter: sha256(utf8(ROLL_DOMAIN), utf8(prevRollHex), utf8("|"), eventHex), atoms: k, windowIndex: window.q, priorSpent,
+    prevRollHex: utf8(prevRollHex), rollAfter: sha256(utf8(ROLL_DOMAIN), utf8(prevRollHex), utf8("|"), eventHex), atoms: atomsCommitment(ATOMS_DOMAIN, commitment, atoms),
+    windowIndex: window.q, priorSpent,
     verdict: BigInt(stepVerdict(kind)), dataSeq: u64(decimal(segments.dataSeq)), traceSeq: u64(decimal(segments.traceSeq)),
   };
   const derived = [
@@ -761,6 +825,228 @@ export function emitReplayV1() {
     'include "state";',
     ...REPLAY_V1_CLASSES.flatMap(id => stepCircuit(id, CLASSES.steps[id], true)),
   ].join("\n");
+}
+
+const ACTION_DIGEST_V2_DOMAIN = "orynq:conduct:guard:action:v2";
+const ATOMS_V2_DOMAIN = "orynq:conduct:mandate-atoms:v2";
+const STATE_V2_DOMAIN = "orynq:conduct:state:v2";
+// The public fields of a v2 step. The amounts, times, window, spend and identifier digests stay private; the state a
+// step reads and writes is public only as a salted commitment.
+const STEP2_FIELDS = [
+  ["prevRollHex", "Bytes<64>"], ["rollAfter", "Bytes<32>"], ["atoms", "Bytes<32>"], ["verdict", "Uint<8>"], ["dataSeq", "Uint<64>"], ["traceSeq", "Uint<64>"],
+  ["stateIn", "Bytes<32>"], ["stateOut", "Bytes<32>"],
+];
+const STATE_FIELDS = [["salt", "Bytes<32>"], ["windowIndex", "Uint<64>"], ["spent", "Uint<64>"], ["lastTimestamp", "Uint<64>"], ["lastGuardClock", "Uint<64>"]];
+
+/**
+ * The commitment to a replay state: SHA-256 over the zero-padded `orynq:conduct:state:v2`, the run's salt and the window
+ * index, window spend, last action time and last guard clock, each as 8 little-endian bytes.
+ * @param {StepState} state
+ * @returns {Uint8Array}
+ */
+export const stateCommitmentV2 = state => sha256(padded32(STATE_V2_DOMAIN), state.salt, ...STATE_FIELDS.slice(1).map(([name]) => le8(state[name])));
+
+/**
+ * The compiled v2 step circuit for a classified v2 event. A denial for a party on no list has none.
+ * @param {Pick<ClassifiedEvent, "kind" | "lengths">} classified
+ * @returns {string}
+ */
+export function stepClassV2({ kind, lengths }) {
+  if (NON_MEMBERSHIP.includes(stepVerdict(kind))) refuse("NON_MEMBERSHIP_UNPROVABLE", "non-membership not provable");
+  const match = Object.entries(CLASSES.steps2).find(([, c]) => c.kind === kind && isDeepStrictEqual(c.lengths, lengths));
+  if (match === undefined) refuse("NO_COMPILED_CLASS", `no compiled ${kind} v2 step class has lengths ${JSON.stringify(lengths)}`);
+  return match[0];
+}
+
+const partyOf = kind => (actionOf(kind) === "payment" ? "counterparty" : "destination");
+
+/**
+ * The lowercase hex of the v2 action digest a v2 step class recomputes from the event's own values: SHA-256 over the
+ * zero-padded domain, the kind byte, the asset digest (32 zero bytes for egress), the amount (0 for egress), the party
+ * leaf and the action time, each uint as 8 little-endian bytes. A value outside uint64 reads as 0.
+ * @param {string} circuit
+ * @param {Readonly<Record<string, Uint8Array>>} segments
+ * @returns {Uint8Array}
+ */
+export function stepActionDigestV2(circuit, segments) {
+  const { kind } = CLASSES.steps2[circuit];
+  const payment = actionOf(kind) === "payment";
+  return utf8(hexOf(sha256(padded32(ACTION_DIGEST_V2_DOMAIN), Uint8Array.of(payment ? 0 : 1), payment ? hexDecoded(segments.asset) : new Uint8Array(32),
+    le8(payment ? u64(decimal(segments.amount)) : 0n), hexDecoded(segments[partyOf(kind)]), le8(u64(decimal(segments.ts))))));
+}
+
+/**
+ * The witnesses and statement that open `segments` as a step of the v2 class `circuit` after the rolling hash
+ * `prevRollHex`, under the mandate atoms, membership path and opened state of `context`, and the state the step
+ * advances to. The segments may hold any bytes: the hash chain, K2, the window split, the state and the statement are
+ * derived from them as the circuit derives them, and a value outside uint64 reads as 0.
+ * @param {string} circuit
+ * @param {Readonly<Record<string, Uint8Array>>} segments
+ * @param {string} prevRollHex
+ * @param {{ atoms: StepAtoms, path?: readonly PathLevel[], state: StepState, commitment?: Uint8Array, window?: StepWindow }} context
+ * @returns {{ witnesses: Record<string, Uint8Array | StepAtoms | StepWindow | StepState | readonly PathLevel[]>, statement: Record<string, Uint8Array | bigint>, next: StepState }}
+ */
+export function stepOpeningV2(circuit, segments, prevRollHex, context) {
+  const { kind, depth } = CLASSES.steps2[circuit];
+  const { atoms, state } = context;
+  const payment = actionOf(kind) === "payment";
+  const verdict = stepVerdict(kind);
+  const eventHex = utf8(hexOf(sha256(preimageOf(kind, segments, KINDS_V2))));
+  const commitment = context.commitment ?? hexDecoded(segments.mandateCommitment);
+  const [amount, ts, clock] = [payment ? u64(decimal(segments.amount)) : 0n, decimal(segments.ts), decimal(segments.enforcedAt)];
+  const window = context.window ?? windowSplit(ts, clock, atoms.windowSeconds);
+  const prior = window.q === state.windowIndex ? state.spent : 0n;
+  const next = { salt: state.salt, windowIndex: window.q, spent: u64(prior + (verdict === 0 ? amount : 0n)), lastTimestamp: u64(ts), lastGuardClock: u64(clock) };
+  const statement = {
+    prevRollHex: utf8(prevRollHex), rollAfter: sha256(utf8(ROLL_DOMAIN), utf8(prevRollHex), utf8("|"), eventHex), atoms: atomsCommitment(ATOMS_V2_DOMAIN, commitment, atoms),
+    verdict: BigInt(verdict), dataSeq: u64(decimal(segments.dataSeq)), traceSeq: u64(decimal(segments.traceSeq)),
+    stateIn: stateCommitmentV2(state), stateOut: stateCommitmentV2(next),
+  };
+  const partyBytes = hexDecoded(segments[partyOf(kind)]);
+  const derived = [
+    ["eventHex", eventHex], ["eventBytes", hexDecoded(eventHex)], ...(payment ? [["assetBytes", hexDecoded(segments.asset)]] : []), ["partyBytes", partyBytes],
+    ["actionBytes", hexDecoded(segments.actionDigest)], ["commitment", commitment],
+    ["atoms", atoms], ["window", window], ...(depth === undefined ? [] : [["path", context.path]]), ["state", state],
+  ];
+  const witnesses = Object.fromEntries([...Object.entries(segments), ...derived].map(([name, value]) => [`${circuit}_${name}`, value]));
+  return { witnesses, statement, next };
+}
+
+// A hash link: two values of 32 bytes are equal exactly when their SHA-256 digests are, which costs fewer rows than
+// unpacking a digest into its bytes.
+const linked = (vector, bytes) => `persistentHash<[Vector<32, Uint<8>>]>([${vector}]) == persistentHash<[Bytes<32>]>([${bytes}])`;
+const STATE_ARGS = STATE_FIELDS.map(([name, type]) => `${name}: ${type}`).join(", ");
+
+function stepCircuitV2(id, { kind, lengths, depth }) {
+  const action = actionOf(kind);
+  const payment = action === "payment";
+  const verdict = stepVerdict(kind);
+  if (NON_MEMBERSHIP.includes(verdict)) throw new Error(`${id}: a denial ${verdict} states non-membership and has no step class`);
+  if (READS_MEMBERSHIP[action].includes(verdict) !== (depth !== undefined)) throw new Error(`${id}: a step class has a depth exactly when its decision reads a membership path`);
+  const specs = specsOf(KINDS_V2, kind);
+  const width = name => valueLength(specs.get(name), lengths);
+  const party = partyOf(kind);
+  const digests = [...(payment ? [["assetBytes", "asset"]] : []), ["partyBytes", party], ["actionBytes", "actionDigest"]];
+  const out = [];
+  for (const name of specs.keys()) out.push(`witness ${id}_${name}(): Vector<${width(name)}, Uint<8>>;`);
+  out.push(`witness ${id}_eventHex(): Vector<64, Uint<8>>;`, `witness ${id}_eventBytes(): Vector<32, Uint<8>>;`);
+  for (const [name] of digests) out.push(`witness ${id}_${name}(): Vector<32, Uint<8>>;`);
+  out.push(`witness ${id}_commitment(): Vector<32, Uint<8>>;`);
+  out.push(`witness ${id}_atoms(): MandateAtoms;`, `witness ${id}_window(): WindowSplit;`);
+  if (depth !== undefined) out.push(`witness ${id}_path(): Vector<${depth}, PathStep>;`);
+  out.push(`witness ${id}_state(): StepState;`, "", `export circuit ${id}(s: ConductStep2): [] {`);
+  const body = [];
+  for (const name of specs.keys()) body.push(`const ${name} = ${id}_${name}();`);
+  const preimage = KINDS_V2[kind].flatMap(s => (s.c === undefined ? [segment(s.v, width(s.v))] : constant([...utf8(s.c)])));
+  body.push(
+    `const eventHash = ${hashOf(preimage)};`,
+    `const eventHex = ${id}_eventHex();`,
+    `const eventBytes = ${id}_eventBytes();`,
+    "hexOfBytes(eventHex, eventBytes);",
+    `assert(${linked("eventBytes", "eventHash")}, "event hash link");`,
+    `assert(${hashOf([...constant([...utf8(ROLL_DOMAIN)]), { type: "Bytes<64>", value: "s.prevRollHex" }, ...constant([...utf8("|")]), segment("eventHex", 64)])} == s.rollAfter, "rolling root mismatch");`,
+  );
+  if (payment) body.push("const amountValue = decPad20(amount);", 'assert(amountValue != 0, "decimal nonzero");');
+  body.push(
+    "const tsValue = decPad20(ts);",
+    "const enforcedAtValue = decPad20(enforcedAt);",
+    'assert(decPad20(dataSeq) == s.dataSeq, "dataSeq opening");',
+    `assert(dec53<${width("traceSeq")}>(traceSeq) == s.traceSeq, "traceSeq opening");`,
+    ...[...specs].flatMap(([name, spec]) => LEXICAL_GADGET[spec.lex]?.(name, width(name)) ?? []),
+  );
+  for (const [name, hex] of digests) body.push(`const ${name} = ${id}_${name}();`, `hexOfBytes(${hex}, ${name});`);
+  // The v2 action digest is one hash over fixed-width fields, laid out as Compact hashes them: uints little-endian.
+  const actionParts = [
+    { type: "Bytes<32>", value: `pad(32, ${JSON.stringify(ACTION_DIGEST_V2_DOMAIN)})` }, { type: "Uint<8>", value: payment ? "0" : "1" },
+    payment ? segment("assetBytes", 32) : { type: "Bytes<32>", value: 'pad(32, "")' }, { type: "Uint<64>", value: payment ? "amountValue" : "0" },
+    segment("partyBytes", 32), { type: "Uint<64>", value: "tsValue" },
+  ];
+  body.push(
+    `assert(${linked("actionBytes", hashOf(actionParts))}, "action digest link");`,
+    `const commitment = ${id}_commitment();`,
+    "hexOfBytes(mandateCommitment, commitment);",
+    `const atoms = ${id}_atoms();`,
+    `assert(${hashOf([
+      { type: "Bytes<32>", value: `pad(32, ${JSON.stringify(ATOMS_V2_DOMAIN)})` }, { type: "Vector<32, Uint<8>>", value: "commitment" },
+      ...ATOM_FIELDS.map(([name, type]) => ({ type, value: `atoms.${name}` })),
+    ])} == s.atoms, "mandate atoms mismatch");`,
+    `const window = ${id}_window();`,
+    "windowOf(tsValue, enforcedAtValue, atoms.windowSeconds, window.q, window.r, window.rClock);",
+  );
+  if (payment) body.push(`const assetOk = ${linked("assetBytes", "atoms.assetDigest")};`);
+  if (depth !== undefined) {
+    // The walked value is the v2 wrap of the event's own party leaf, and an empty list's zero root holds no member.
+    const root = payment ? "counterpartyRoot" : "egressRoot";
+    body.push(
+      `const leaf = ${hashOf([{ type: "Bytes<32>", value: `pad(32, ${JSON.stringify(ALLOWLIST_LEAF_V2_DOMAIN)})` }, segment("partyBytes", 32)])};`,
+      `const path = ${id}_path();`,
+      `const memberOk = atoms.${root} != pad(32, "") && allowlistRoot<${depth}>(leaf, path) == atoms.${root};`,
+    );
+  }
+  const member = depth === undefined ? "false" : "memberOk";
+  const decide = payment ? `0, tsValue, amountValue, assetOk, ${member}, priorSpent, false` : `1, tsValue, 0, false, false, priorSpent, ${member}`;
+  // The state the step opens and the one it writes follow the replay's rules: clocks never move back, nor does the
+  // window, and the spend restarts in a new window and grows by an allowed payment.
+  const spent = verdict === 0 && payment ? "(priorSpent + amountValue) as Uint<64>" : "priorSpent";
+  body.push(
+    `const state = ${id}_state();`,
+    `assert(stateOf(${STATE_FIELDS.map(([name]) => `state.${name}`).join(", ")}) == s.stateIn, "state opening");`,
+    'assert(tsValue >= state.lastTimestamp && enforcedAtValue >= state.lastGuardClock, "clock moved backwards");',
+    'assert(window.q >= state.windowIndex, "window moved backwards");',
+    "const priorSpent: Uint<64> = window.q == state.windowIndex ? state.spent : 0;",
+    `const verdict = CV_decide(enforcedAtValue, atoms.notBefore, atoms.notAfter, atoms.capAmount, atoms.egressMode, ${decide});`,
+    'assert(verdict != 5 && verdict != 7, "non-membership not provable");',
+    'assert(verdict == s.verdict, "verdict mismatch");',
+    `assert(verdict == ${verdict}, "recorded decision");`,
+    `assert(stateOf(state.salt, window.q, ${spent}, tsValue, enforcedAtValue) == s.stateOut, "state advance");`,
+    "conductStep2 = disclose(s);",
+  );
+  out.push(...body.map(line => `  ${line}`), "}", "");
+  return out;
+}
+
+const STEP2_PROBES = [
+  ["dec_pad20", vector(20), "Uint<64>", "decPad20(v)"],
+  ["state_commitment", STATE_ARGS, "Bytes<32>", `stateOf(${STATE_FIELDS.map(([name]) => name).join(", ")})`],
+  ["allowlist_root_d2", "leaf: Bytes<32>, path: Vector<2, PathStep>", "Bytes<32>", "allowlistRoot<2>(leaf, path)"],
+  ["window_split", "ts: Uint<64>, clock: Uint<64>, w: Uint<64>, q: Uint<64>, r: Uint<64>, rClock: Uint<64>", "[]", "windowOf(ts, clock, w, q, r, rClock)"],
+];
+
+/**
+ * The Compact source of the v2 step circuits of every `steps2` class in classes.json, and the pure probes of their
+ * gadgets.
+ * @returns {string}
+ */
+export function emitSteps2() {
+  const out = [
+    "// Generated from templates/guard-event-v2.json and classes.json by scripts/compile-conduct.mjs --write.",
+    "pragma language_version 0.23;",
+    "import CompactStandardLibrary;",
+    'include "gadgets";',
+    "import ConductGadgets;",
+    'include "verdict_core";',
+    "import ConductVerdict prefix CV_;",
+    "",
+    ...struct("ConductStep2", STEP2_FIELDS), "export ledger conductStep2: ConductStep2;", "",
+    ...struct("MandateAtoms", ATOM_FIELDS), "",
+    ...struct("WindowSplit", WINDOW_SPLIT_FIELDS), "",
+    ...struct("StepState", STATE_FIELDS), "",
+    "// Twenty decimal digits, zero-padded; the cast to Uint<64> refuses 2^64 and above.",
+    "circuit decPad20(ds: Vector<20, Uint<8>>): Uint<64> {",
+    "  for (const c of ds) {",
+    '    assert(c >= 48 && c <= 57, "decimal digit");',
+    "  }",
+    "  return fold((acc, c) => acc * 10 + (c as Field) - 48, 0 as Field, ds) as Uint<64>;",
+    "}",
+    "",
+    `circuit stateOf(${STATE_ARGS}): Bytes<32> {`,
+    `  return ${hashOf([{ type: "Bytes<32>", value: `pad(32, ${JSON.stringify(STATE_V2_DOMAIN)})` }, ...STATE_FIELDS.map(([name, type]) => ({ type, value: name }))])};`,
+    "}",
+    "",
+  ];
+  for (const [id, stepClassOf] of Object.entries(CLASSES.steps2)) out.push(...stepCircuitV2(id, stepClassOf));
+  for (const [name, parameters, returns, call] of STEP2_PROBES) out.push(`export pure circuit ${name}(${parameters}): ${returns} {`, `  return ${call};`, "}", "");
+  return out.join("\n");
 }
 
 // A mandate DID is did:key:z and 8 to 256 base58 characters.
