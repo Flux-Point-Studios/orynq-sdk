@@ -3,14 +3,16 @@ export async function anchorManifest(params: {
   baseUrl: string;
   endpointPath: string;
   partnerKey?: string;
+  apiKey?: string;
   manifest: Record<string, unknown>;
   timeoutMs?: number;
 }) {
-  const { baseUrl, endpointPath, partnerKey, manifest } = params;
+  const { baseUrl, endpointPath, partnerKey, apiKey, manifest } = params;
   const url = `${baseUrl.replace(/\/$/, "")}${endpointPath.startsWith("/") ? endpointPath : `/${endpointPath}`}`;
 
   const headers: Record<string, string> = { "Content-Type": "application/json" };
   if (partnerKey) headers["X-Partner"] = partnerKey;
+  if (apiKey) headers["api-key"] = apiKey;
 
   // Item 5: an unbounded fetch can hang the whole anchor cycle indefinitely —
   // the daemon has no other thread, so one stalled socket stops all anchoring
@@ -21,12 +23,14 @@ export async function anchorManifest(params: {
 
   // The deadline must cover the body as well as the headers: a server that
   // sends headers and then stalls or trickles the body would otherwise hold
-  // the cycle until undici's idle timer, or forever.
+  // the cycle until undici's idle timer, or forever. A followed redirect would
+  // resend api-key and X-Partner to whatever origin it names.
   try {
     const res = await fetch(url, {
       method: "POST",
       headers,
       body: JSON.stringify({ manifest }),
+      redirect: "error",
       signal: ac.signal
     });
     const text = await res.text();
@@ -57,18 +61,21 @@ export async function checkAnchorStatus(params: {
   baseUrl: string;
   requestId: string;
   partnerKey?: string;
+  apiKey?: string;
   timeoutMs?: number;
 }): Promise<{ state: "confirmed" | "pending" | "unknown" | "error"; detail?: string; txHash?: string }> {
-  const { baseUrl, requestId, partnerKey } = params;
+  const { baseUrl, requestId, partnerKey, apiKey } = params;
   const url = `${baseUrl.replace(/\/$/, "")}/anchors/status/${encodeURIComponent(requestId)}`;
 
   const headers: Record<string, string> = {};
   if (partnerKey) headers["X-Partner"] = partnerKey;
+  if (apiKey) headers["api-key"] = apiKey;
 
   const ac = new AbortController();
   const timer = setTimeout(() => ac.abort(), params.timeoutMs ?? 30_000);
   try {
-    const res = await fetch(url, { headers, signal: ac.signal });
+    // A followed redirect would resend api-key and X-Partner to whatever origin it names.
+    const res = await fetch(url, { headers, redirect: "error", signal: ac.signal });
 
     // A bare 404 is NOT proof the request never reached the server: a reverse
     // proxy, a Cloudflare error page, or a renamed/re-versioned route all

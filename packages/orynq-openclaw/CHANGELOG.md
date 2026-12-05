@@ -1,5 +1,11 @@
 # @fluxpointstudios/orynq-openclaw
 
+## 0.3.2
+
+### Patch Changes
+
+- Uses @fluxpointstudios/orynq-sdk-recorder-openclaw 0.3.3: set `ORYNQ_API_KEY` to anchor with an api key.
+
 ## 0.3.1
 
 ### Patch Changes

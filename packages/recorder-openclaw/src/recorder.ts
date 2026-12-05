@@ -202,9 +202,10 @@ export class OpenClawRecorder {
 
   async anchorLatestBundles() {
     const partnerKey = process.env[this.cfg.anchor.partnerKeyEnv] || "";
+    const apiKey = process.env[this.cfg.anchor.apiKeyEnv] || "";
 
     // If no key, still build local artifacts, but skip network anchor.
-    const hasKey = !!partnerKey;
+    const hasKey = !!(partnerKey || apiKey);
 
     await fs.mkdir(this.bundlesDir(), { recursive: true });
     await fs.mkdir(this.manifestsDir(), { recursive: true });
@@ -259,7 +260,8 @@ export class OpenClawRecorder {
             const poll = await checkAnchorStatus({
               baseUrl: this.cfg.anchor.baseUrl,
               requestId,
-              partnerKey
+              partnerKey,
+              apiKey
             }).catch((err) => ({
               state: "error" as const,
               detail: err instanceof Error ? err.message : String(err)
@@ -341,6 +343,7 @@ export class OpenClawRecorder {
             baseUrl: this.cfg.anchor.baseUrl,
             endpointPath: this.cfg.anchor.endpointPath,
             partnerKey,
+            apiKey,
             manifest: manifest as unknown as Record<string, unknown>
           });
 
@@ -385,7 +388,7 @@ export class OpenClawRecorder {
           receipt = {
             anchored: false,
             state: "failed",
-            reason: hasKey ? "anchor disabled in config" : `missing ${this.cfg.anchor.partnerKeyEnv}`,
+            reason: hasKey ? "anchor disabled in config" : `missing ${this.cfg.anchor.apiKeyEnv} and ${this.cfg.anchor.partnerKeyEnv}`,
             manifestHash: manifest.manifestHash,
             rootHash: manifest.rootHash,
             merkleRoot: manifest.merkleRoot,

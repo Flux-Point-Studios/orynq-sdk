@@ -127,3 +127,44 @@ describe("checkAnchorStatus — 'unknown' is the only state that re-posts", () =
     expect(res.state).toBe("error");
   });
 });
+
+describe("api-key authentication", () => {
+  const headersOf = (o: RequestInit) => new Headers(o.headers as HeadersInit);
+
+  it("anchorManifest sends the api-key header when one is given", async () => {
+    let seen: Headers | undefined;
+    stubFetch(async (_u: string, o: RequestInit) => { seen = headersOf(o); return json({}); });
+    await anchorManifest({ ...BASE, apiKey: "k-123" });
+    expect(seen?.get("api-key")).toBe("k-123");
+  });
+
+  it("checkAnchorStatus sends the api-key header when one is given", async () => {
+    let seen: Headers | undefined;
+    stubFetch(async (_u: string, o: RequestInit) => { seen = headersOf(o); return json({ status: "PENDING" }); });
+    await checkAnchorStatus({ ...STATUS, apiKey: "k-123" });
+    expect(seen?.get("api-key")).toBe("k-123");
+  });
+
+  it("sends no api-key header when none is given", async () => {
+    let seen: Headers | undefined;
+    stubFetch(async (_u: string, o: RequestInit) => { seen = headersOf(o); return json({}); });
+    await anchorManifest({ ...BASE });
+    expect(seen?.has("api-key")).toBe(false);
+  });
+});
+
+describe("redirects never carry the keys to another host", () => {
+  it("anchorManifest refuses to follow redirects", async () => {
+    let redirect: RequestRedirect | undefined;
+    stubFetch(async (_u: string, o: RequestInit) => { redirect = o.redirect; return json({}); });
+    await anchorManifest({ ...BASE, apiKey: "k" });
+    expect(redirect).toBe("error");
+  });
+
+  it("checkAnchorStatus refuses to follow redirects", async () => {
+    let redirect: RequestRedirect | undefined;
+    stubFetch(async (_u: string, o: RequestInit) => { redirect = o.redirect; return json({ status: "PENDING" }); });
+    await checkAnchorStatus({ ...STATUS, apiKey: "k" });
+    expect(redirect).toBe("error");
+  });
+});
