@@ -1,5 +1,11 @@
 # @fluxpointstudios/orynq-sdk-recorder-openclaw
 
+## 0.3.3
+
+### Patch Changes
+
+- Send the `api-key` header from `ORYNQ_API_KEY` (config `anchor.apiKeyEnv`) on anchor and status requests; the gateway requires it on `/anchors/process-trace`. Redirects are refused, so neither key is resent to another origin.
+
 ## 0.3.2
 
 ### Patch Changes

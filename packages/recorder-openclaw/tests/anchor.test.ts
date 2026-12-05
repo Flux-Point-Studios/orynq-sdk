@@ -152,3 +152,19 @@ describe("api-key authentication", () => {
     expect(seen?.has("api-key")).toBe(false);
   });
 });
+
+describe("redirects never carry the keys to another host", () => {
+  it("anchorManifest refuses to follow redirects", async () => {
+    let redirect: RequestRedirect | undefined;
+    stubFetch(async (_u: string, o: RequestInit) => { redirect = o.redirect; return json({}); });
+    await anchorManifest({ ...BASE, apiKey: "k" });
+    expect(redirect).toBe("error");
+  });
+
+  it("checkAnchorStatus refuses to follow redirects", async () => {
+    let redirect: RequestRedirect | undefined;
+    stubFetch(async (_u: string, o: RequestInit) => { redirect = o.redirect; return json({ status: "PENDING" }); });
+    await checkAnchorStatus({ ...STATUS, apiKey: "k" });
+    expect(redirect).toBe("error");
+  });
+});

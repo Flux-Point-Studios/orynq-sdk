@@ -23,12 +23,14 @@ export async function anchorManifest(params: {
 
   // The deadline must cover the body as well as the headers: a server that
   // sends headers and then stalls or trickles the body would otherwise hold
-  // the cycle until undici's idle timer, or forever.
+  // the cycle until undici's idle timer, or forever. A followed redirect would
+  // resend api-key and X-Partner to whatever origin it names.
   try {
     const res = await fetch(url, {
       method: "POST",
       headers,
       body: JSON.stringify({ manifest }),
+      redirect: "error",
       signal: ac.signal
     });
     const text = await res.text();
@@ -72,7 +74,8 @@ export async function checkAnchorStatus(params: {
   const ac = new AbortController();
   const timer = setTimeout(() => ac.abort(), params.timeoutMs ?? 30_000);
   try {
-    const res = await fetch(url, { headers, signal: ac.signal });
+    // A followed redirect would resend api-key and X-Partner to whatever origin it names.
+    const res = await fetch(url, { headers, redirect: "error", signal: ac.signal });
 
     // A bare 404 is NOT proof the request never reached the server: a reverse
     // proxy, a Cloudflare error page, or a renamed/re-versioned route all
