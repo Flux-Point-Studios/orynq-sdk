@@ -1,5 +1,5 @@
 // Compiles the conduct circuits into the gitignored conduct-managed/ and pins their deterministic outputs.
-//   node scripts/compile-conduct.mjs --write|--check [--units predicate,openings,steps,steps2,replay,mutants,reference]
+//   node scripts/compile-conduct.mjs --write|--check [--units predicate,openings,steps,steps2,replay,replay2,mutants,reference]
 //   node scripts/compile-conduct.mjs --write|--check --units bench[:group][,bench:group...]
 // Build-order rule: node builtins and scripts/conduct only, so the script runs from the files the npm package ships,
 // with no workspace build. The bench groups are opt-in: they read bench/conduct, which the package does not ship, and
@@ -11,14 +11,14 @@ import { availableParallelism, tmpdir } from "node:os";
 import { dirname, join, relative, resolve } from "node:path";
 import { isDeepStrictEqual, promisify } from "node:util";
 import { fileURLToPath } from "node:url";
-import { emitOpenings, emitReplayV1, emitSteps, emitSteps2 } from "./conduct/template.mjs";
+import { emitOpenings, emitReplayV1, emitReplayV2, emitSteps, emitSteps2 } from "./conduct/template.mjs";
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const circuits = join(root, "circuits/conduct");
 const reference = join(circuits, "reference");
 const managed = join(root, "conduct-managed");
 const pinsFile = join(circuits, "pins.json");
-const UNITS = ["predicate", "openings", "steps", "steps2", "replay", "mutants", "reference"];
+const UNITS = ["predicate", "openings", "steps", "steps2", "replay", "replay2", "mutants", "reference"];
 // The sources each compiled unit is built from, its entry first.
 const UNIT_SOURCES = {
   predicate: ["predicate.compact", "verdict_core.compact"],
@@ -26,14 +26,17 @@ const UNIT_SOURCES = {
   steps: ["steps.generated.compact", "gadgets.compact", "verdict_core.compact"],
   steps2: ["steps2.generated.compact", "gadgets.compact", "verdict_core.compact"],
   replay: ["replay.compact", "gadgets.compact", "verdict_core.compact", "state.compact"],
+  replay2: ["replay2.compact", "gadgets.compact", "verdict_core.compact", "state2.compact"],
 };
 // The replay's generated files a keyed build of it must reproduce byte for byte.
 const REPLAY_FILES = ["compiler/contract-info.json", "contract/index.js"];
 // The generated entry of each unit that has one.
 const GENERATED = { openings: emitOpenings, steps: emitSteps, steps2: emitSteps2 };
-// A unit source's text. The replay entry is generated at build time and not committed, and the replay's state is the
-// on-chain contract's.
-const sourceText = name => (name === "replay.compact" ? emitReplayV1() : readFile(name === "state.compact" ? join(root, "onchain/conduct-v1/state.compact") : join(circuits, name), "utf8"));
+// A unit source's text. The replay entries are generated at build time and not committed, and each replay's state is
+// its on-chain contract's.
+const REPLAY_ENTRIES = { "replay.compact": emitReplayV1, "replay2.compact": emitReplayV2 };
+const REPLAY_STATES = { "state.compact": "onchain/conduct-v1/state.compact", "state2.compact": "onchain/conduct-v2/state.compact" };
+const sourceText = name => (Object.hasOwn(REPLAY_ENTRIES, name) ? REPLAY_ENTRIES[name]() : readFile(Object.hasOwn(REPLAY_STATES, name) ? join(root, REPLAY_STATES[name]) : join(circuits, name), "utf8"));
 const BENCH = "bench";
 
 const usage = `usage: compile-conduct.mjs --write|--check [--units ${UNITS.join(",")} | --units ${BENCH}[:group],...]`;
@@ -74,8 +77,11 @@ if (!bench) {
 const unitOf = ({ file, unit }) => (unit === undefined ? Object.keys(UNIT_SOURCES).find(name => UNIT_SOURCES[name].includes(file)) : UNIT_SOURCES[unit]?.includes(file) ? unit : undefined);
 const mutants = JSON.parse(await readFile(join(circuits, "mutants.json"), "utf8"));
 const mutantIds = new Set();
-for (const { id, file, find, unit, zkir: marked } of mutants) {
+for (const { id, file, find, unit, zkir: marked, zkirCircuits } of mutants) {
   if (marked !== undefined && marked !== true) throw new Error(`mutant ${id} may only set "zkir" to true`);
+  if (zkirCircuits !== undefined && (marked !== true || !Array.isArray(zkirCircuits) || zkirCircuits.length === 0 || !zkirCircuits.every(name => /^[a-z0-9_]+$/.test(name)))) {
+    throw new Error(`mutant ${id} may name "zkirCircuits" only beside "zkir", as a list of circuit names`);
+  }
   if (!/^[a-z0-9_]+$/.test(id)) throw new Error(`mutant id ${JSON.stringify(id)} must be lowercase letters, digits and underscores`);
   if (mutantIds.has(id)) throw new Error(`mutant id ${id} is repeated`);
   mutantIds.add(id);
@@ -85,7 +91,7 @@ for (const { id, file, find, unit, zkir: marked } of mutants) {
 
 const sha256 = bytes => createHash("sha256").update(bytes).digest("hex");
 const sourcePaths = (await readdir(circuits, { recursive: true })).filter(name => /^(?!pins\.json$).*\.(compact|json)$/.test(name)).map(name => `circuits/conduct/${name}`);
-sourcePaths.push("onchain/conduct-v1/state.compact");
+sourcePaths.push(...Object.values(REPLAY_STATES));
 const sources = {};
 for (const path of sourcePaths.sort()) sources[path] = sha256(await readFile(join(root, path)));
 
@@ -171,10 +177,13 @@ function opsOf(ir) {
   return { total: ir.instructions.length, persistent_hash: 0, ...Object.fromEntries(Object.entries(counts).sort(([a], [b]) => (a < b ? -1 : 1))) };
 }
 
-// zkir writes the .bzkir beside its input, so it only ever runs on a scratch copy.
-async function mockCompile(out) {
+// zkir writes the .bzkir beside its input, so it only ever runs on a scratch copy. `only` names the circuits to
+// mock-compile where not every one is needed; each must exist.
+async function mockCompile(out, only) {
   const dir = join(out, "zkir");
-  const files = await zkirFiles(out);
+  const all = await zkirFiles(out);
+  for (const name of only ?? []) if (!all.includes(`${name}.zkir`)) throw new Error(`${out} has no circuit ${name} to mock-compile`);
+  const files = only === undefined ? all : all.filter(file => only.includes(file.slice(0, -".zkir".length)));
   const pins = await settled(files.map(async file => {
     const name = file.slice(0, -".zkir".length);
     const ir = await readFile(join(dir, file));
@@ -220,31 +229,35 @@ async function pinnedUnit(unit) {
   return { pureExportInvariant: true, circuits: circuitPins };
 }
 
+async function replayUnit(unit, emit) {
+  const out = join(managed, unit);
+  await rm(out, { recursive: true, force: true });
+  await compileEdited(unit, undefined, text => text, join(out, "source"), out);
+  // A keyed build runs its generated contract JS and proves with its binary IR, so both are pinned beside the ZKIR.
+  const circuitPins = await mockCompile(out);
+  for (const [name, pin] of Object.entries(circuitPins)) pin.bzkirSha256 = sha256(await readFile(join(out, "zkir", `${name}.bzkir`)));
+  const files = Object.fromEntries(await settled(REPLAY_FILES.map(async file => [file, sha256(await readFile(join(out, file)))])));
+  return { generatedSha256: sha256(emit()), files, circuits: circuitPins };
+}
+
 const build = {
   predicate: () => pinnedUnit("predicate"),
   openings: () => pinnedUnit("openings"),
   steps: () => pinnedUnit("steps"),
   steps2: () => pinnedUnit("steps2"),
-  async replay() {
-    const out = join(managed, "replay");
-    await rm(out, { recursive: true, force: true });
-    await compileEdited("replay", undefined, text => text, join(out, "source"), out);
-    // A keyed build runs its generated contract JS and proves with its binary IR, so both are pinned beside the ZKIR.
-    const circuitPins = await mockCompile(out);
-    for (const [name, pin] of Object.entries(circuitPins)) pin.bzkirSha256 = sha256(await readFile(join(out, "zkir", `${name}.bzkir`)));
-    const files = Object.fromEntries(await settled(REPLAY_FILES.map(async file => [file, sha256(await readFile(join(out, file)))])));
-    return { generatedSha256: sha256(emitReplayV1()), files, circuits: circuitPins };
-  },
+  replay: () => replayUnit("replay", emitReplayV1),
+  replay2: () => replayUnit("replay2", emitReplayV2),
   async mutants() {
     await rm(join(managed, "mutants"), { recursive: true, force: true });
     // A mutant keeps its edited sources in source/, which its source map names and the structure audit reads. The
     // predicate mutants are checked at ZKIR, and so is a mutant that sets "zkir": the others are judged by their
-    // generated JS, and the openings mutants also by the private inputs of their compactc ZKIR.
+    // generated JS, and the openings mutants also by the private inputs of their compactc ZKIR. A mutant that names
+    // "zkirCircuits" is checked at ZKIR in those circuits alone.
     await settled(mutants.map(async mutant => {
       const out = join(managed, "mutants", mutant.id);
       const unit = unitOf(mutant);
       await compileEdited(unit, mutant.file, text => text.replace(mutant.find, () => mutant.replace), join(out, "source"), out);
-      if (unit === "predicate" || mutant.zkir === true) await mockCompile(out);
+      if (unit === "predicate" || mutant.zkir === true) await mockCompile(out, mutant.zkirCircuits);
     }));
   },
   async reference() {

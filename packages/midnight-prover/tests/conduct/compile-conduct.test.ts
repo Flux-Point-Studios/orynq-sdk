@@ -18,7 +18,7 @@ const shipped: string[] = JSON.parse(readFileSync(join(pkg, "package.json"), "ut
 // The copy holds only paths the npm tarball ships, so the script reads nothing a published package lacks.
 function packageCopy(): string {
   const root = mkdtempSync(join(scratch, "pkg-"));
-  for (const path of ["scripts/compile-conduct.mjs", "scripts/conduct", "circuits/conduct", "onchain/conduct-v1"]) {
+  for (const path of ["scripts/compile-conduct.mjs", "scripts/conduct", "circuits/conduct", "onchain/conduct-v1", "onchain/conduct-v2"]) {
     expect(shipped.some(entry => path === entry || path.startsWith(`${entry}/`)), `${path} ships in the npm tarball`).toBe(true);
     cpSync(join(pkg, path), join(root, path), { recursive: true });
   }
@@ -48,6 +48,7 @@ function predicateCopy(): string {
     delete pins.units.steps;
     delete pins.units.steps2;
     delete pins.units.replay;
+    delete pins.units.replay2;
   });
   return root;
 }
@@ -116,7 +117,7 @@ describe("compile-conduct refusals", () => {
   ])("rejects %s with the usage text", (_label, args) => {
     const result = compile(packageCopy(), args);
     expect(result.status).not.toBe(0);
-    expect(result.stderr).toContain("usage: compile-conduct.mjs --write|--check [--units predicate,openings,steps,steps2,replay,mutants,reference | --units bench[:group],...]");
+    expect(result.stderr).toContain("usage: compile-conduct.mjs --write|--check [--units predicate,openings,steps,steps2,replay,replay2,mutants,reference | --units bench[:group],...]");
   });
 
   it("rejects an unknown unit", () => {
@@ -161,6 +162,26 @@ describe("compile-conduct refusals", () => {
     const result = compile(root, ["--check"]);
     expect(result.status).not.toBe(0);
     expect(result.stderr).toContain("mutant misplaced must edit one of");
+  });
+
+  it.each([
+    ["without \"zkir\"", { id: "named", file: "verdict_core.compact", find: "if (egress_mode == 0) { return 6; }", replace: "if (egress_mode == 1) { return 6; }", zkirCircuits: ["check_verdict"] }],
+    ["as no list", { id: "named", file: "verdict_core.compact", find: "if (egress_mode == 0) { return 6; }", replace: "if (egress_mode == 1) { return 6; }", zkir: true, zkirCircuits: "check_verdict" }],
+    ["as an empty list", { id: "named", file: "verdict_core.compact", find: "if (egress_mode == 0) { return 6; }", replace: "if (egress_mode == 1) { return 6; }", zkir: true, zkirCircuits: [] }],
+  ])("rejects a mutant that names its ZKIR circuits %s", (_label, mutant) => {
+    const root = packageCopy();
+    writeFileSync(join(root, "circuits/conduct/mutants.json"), JSON.stringify([mutant]));
+    const result = compile(root, ["--check"]);
+    expect(result.status).not.toBe(0);
+    expect(result.stderr).toContain("mutant named may name \"zkirCircuits\" only beside \"zkir\", as a list of circuit names");
+  });
+
+  // A replay2 mutant's ZKIR kills run one circuit each, so it is mock-compiled in the circuits it names alone.
+  it("mock-compiles a mutant that names its ZKIR circuits in those circuits alone", () => {
+    const bzkir = (id: string) => readdirSync(join(pkg, "conduct-managed/mutants", id, "zkir")).filter(name => name.endsWith(".bzkir")).sort();
+    expect(bzkir("replay2_freshness_dropped")).toEqual(["st2_pa.bzkir"]);
+    expect(bzkir("replay2_prev_root_unchecked")).toEqual(["st2_pa.bzkir", "st2_pd4.bzkir"]);
+    expect(bzkir("replay_clock_unordered")).toEqual(["st_ea.bzkir", "st_pa.bzkir", "st_pd4.bzkir"]);
   });
 
   it("compiles a mutant of a shared source in the unit it names, from that unit's own sources", () => {

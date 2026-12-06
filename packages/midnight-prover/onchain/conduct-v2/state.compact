@@ -1,0 +1,83 @@
+export struct ReplayCursor2 {
+  traceRoot: Bytes<32>,
+  nextGuardSequence: Uint<64>,
+  nextTraceSequence: Uint<64>,
+  state: Bytes<32>
+}
+
+export struct MandateOpening2 {
+  commitment: Bytes<32>,
+  atoms: Bytes<32>
+}
+
+export struct ReplayLink2 {
+  rest: Bytes<32>,
+  clockBound: Uint<64>
+}
+
+export sealed ledger schema: Bytes<32>;
+export sealed ledger mandate: Bytes<32>;
+export sealed ledger height: Uint<64>;
+export sealed ledger predecessor: Bytes<32>;
+export sealed ledger start: ReplayCursor2;
+export sealed ledger targets: Bytes<32>;
+
+export ledger atoms: Bytes<32>;
+export ledger replayed: Uint<64>;
+export ledger nextSequence: Uint<64>;
+export ledger latestRoot: Bytes<32>;
+export ledger nextTraceSequence: Uint<64>;
+export ledger state: Bytes<32>;
+export ledger remaining: Bytes<32>;
+export ledger complete: Boolean;
+
+constructor(identity: Bytes<32>, position: Uint<64>, previous: Bytes<32>, first: ReplayCursor2, head: Bytes<32>) {
+  const h = disclose(head);
+  assert(h != pad(32, ""), "checkpoint holds no target");
+  schema = pad(32, "orynq:conduct-replay:v2");
+  mandate = disclose(identity);
+  height = disclose(position);
+  predecessor = disclose(previous);
+  targets = h;
+  const s = disclose(first);
+  start = s;
+  remaining = h;
+  nextSequence = s.nextGuardSequence;
+  latestRoot = s.traceRoot;
+  nextTraceSequence = s.nextTraceSequence;
+  state = s.state;
+}
+
+// The mandate opening: K2 from the bytes of the mandate whose C2 the checkpoint seals. C2 fixes those bytes, so another
+// opening writes the same K2.
+circuit openMandate2(opening: MandateOpening2): [] {
+  const o = disclose(opening);
+  assert(o.commitment == mandate, "mandate does not match checkpoint");
+  atoms = o.atoms;
+}
+
+// One v2 step: the statement continues the replay, its target is the next one the sealed chain commits, its opened
+// state is the zero state at a chain's first step, and its guard clock is no later than a bound the block time has passed.
+// Until the mandate is opened `atoms` is zero, which no step's K2 (a SHA-256 output) equals; once the replay is complete
+// `remaining` is the zero link, which no target link hashes to. So a step neither precedes the opening nor follows the end.
+circuit advance2(step: ConductStep2, link: ReplayLink2, guardClock: Uint<64>, openedState: StepState): [] {
+  const s = disclose(step);
+  const l = disclose(link);
+  assert(s.atoms == atoms, "mandate atoms do not match checkpoint");
+  assert(s.dataSeq == nextSequence, "noncontiguous guard sequence");
+  hexOfBytes(s.prevRollHex as Vector<64, Uint<8>>, latestRoot as Vector<32, Uint<8>>);
+  assert(s.traceSeq >= nextTraceSequence, "trace sequence must advance");
+  assert(persistentHash<[Bytes<32>, Bytes<32>, Bytes<32>]>([pad(32, "orynq:conduct:replay-targets:v2"), s.rollAfter, l.rest]) == remaining, "checkpoint target root mismatch");
+  assert(s.stateIn == state, "state does not continue the replay");
+  const zero = openedState.windowIndex == 0 && openedState.spent == 0 && openedState.lastTimestamp == 0 && openedState.lastGuardClock == 0;
+  assert(height != 0 || replayed != 0 || zero, "start state not zero");
+  assert(guardClock <= l.clockBound, "guard clock after its bound");
+  assert(blockTimeGte(l.clockBound), "guard clock after block time");
+  state = s.stateOut;
+  latestRoot = s.rollAfter;
+  remaining = l.rest;
+  nextTraceSequence = (s.traceSeq + 1) as Uint<64>;
+  nextSequence = (s.dataSeq + 1) as Uint<64>;
+  replayed = (replayed + 1) as Uint<64>;
+  complete = l.rest == pad(32, "");
+}

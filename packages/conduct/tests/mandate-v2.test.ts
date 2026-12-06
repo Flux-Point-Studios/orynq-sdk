@@ -1,17 +1,19 @@
+import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { describe, expect, it } from "vitest";
 import {
-  buildAllowlistRoot, buildAllowlistRootV2, bytesToHex, checkMandateV2Lists, decodeMandate, hexToBytes, issueMandateV2, MANDATE_V2_COMMITMENT_DOMAIN,
-  mandateCommitment, mandateCommitmentV2, mandateCommitmentV2Hex, validateMandateV2, type MandateV1, type MandateV2,
+  buildAllowlistRoot, buildAllowlistRootV2, bytesToHex, checkMandateV2Lists, decodeMandate, hexToBytes, issueMandateV2, MANDATE_ATOMS_V2_DOMAIN,
+  MANDATE_V2_COMMITMENT_DOMAIN, mandateAtomsCommitment, mandateAtomsCommitmentV2, mandateCommitment, mandateCommitmentV2, mandateCommitmentV2Hex,
+  validateMandateV2, type MandateV1, type MandateV2,
 } from "../src/index.js";
 
 // The known answers come from fixtures/mandate-v2-vectors.py: Python hashlib and json alone, not the code under test.
 interface Case {
   readonly name: string; readonly cborHex: string; readonly counterparties: string[]; readonly egress: string[];
-  readonly counterpartyAllowlistRootV2: string; readonly egressAllowlistRootV2: string; readonly commitmentV2Hex: string;
+  readonly counterpartyAllowlistRootV2: string; readonly egressAllowlistRootV2: string; readonly commitmentV2Hex: string; readonly atomsV2Hex: string;
 }
-const VECTORS: { commitmentDomain: string; cases: Case[] } = JSON.parse(readFileSync(resolve(import.meta.dirname, "fixtures/mandate-v2-vectors.json"), "utf8"));
+const VECTORS: { commitmentDomain: string; atomsDomain: string; cases: Case[] } = JSON.parse(readFileSync(resolve(import.meta.dirname, "fixtures/mandate-v2-vectors.json"), "utf8"));
 const v2Of = (c: Case): MandateV2 => ({
   ...decodeMandate(hexToBytes(c.cborHex)), counterpartyAllowlistRootV2: hexToBytes(c.counterpartyAllowlistRootV2), egressAllowlistRootV2: hexToBytes(c.egressAllowlistRootV2),
 });
@@ -36,6 +38,47 @@ describe("mandate v2 matches the Python known answers", () => {
     expect(bytesToHex(buildAllowlistRootV2(c.egress))).toBe(c.egressAllowlistRootV2);
     expect(mandateCommitmentV2Hex(v2Of(c))).toBe(c.commitmentV2Hex);
     expect(bytesToHex(mandateCommitmentV2(v2Of(c)))).not.toBe(bytesToHex(mandateCommitment(hexToBytes(c.cborHex))));
+  });
+
+  it.each(VECTORS.cases)("$name: an honest mandate, whose v1 roots are its lists' and whose v2 roots the lists give", c => {
+    expect(() => checkMandateV2Lists(v2Of(c), { counterparties: c.counterparties, ...(c.egress.length === 0 ? {} : { egress: c.egress }) })).not.toThrow();
+  });
+
+  it.each(VECTORS.cases)("$name: K2, the v2 atoms commitment, over C and the atoms with the v2 asset digest and the v2 roots", c => {
+    expect(MANDATE_ATOMS_V2_DOMAIN).toBe(VECTORS.atomsDomain);
+    expect(bytesToHex(mandateAtomsCommitmentV2(v2Of(c)))).toBe(c.atomsV2Hex);
+    expect(bytesToHex(mandateAtomsCommitmentV2(v2Of(c)))).not.toBe(bytesToHex(mandateAtomsCommitment(v2Of(c))));
+  });
+});
+
+describe("K2 is a function of the v2 mandate's own bytes", () => {
+  const m = issueMandateV2(base, lists);
+  const pad32 = (text: string) => Buffer.concat([Buffer.from(text), Buffer.alloc(32 - text.length)]);
+  const u64le = (value: bigint) => {
+    const out = Buffer.alloc(8);
+    out.writeBigUInt64LE(value);
+    return out;
+  };
+  // K2 with the asset hashed as v1 hashes it, with no domain and no CBOR head.
+  const withV1AssetTag = createHash("sha256").update(Buffer.concat([
+    pad32("orynq:conduct:mandate-atoms:v2"), mandateCommitment(m), u64le(m.validityWindow.notBefore), u64le(m.validityWindow.notAfter),
+    createHash("sha256").update(m.spendCap.asset).digest(), u64le(m.spendCap.amount), u64le(m.spendCap.windowSeconds), Buffer.of(Number(m.egressPolicy.mode)),
+    m.counterpartyAllowlistRootV2, m.egressAllowlistRootV2,
+  ])).digest("hex");
+
+  it("commits the domain-separated v2 asset digest, never the v1 asset tag", () => {
+    expect(bytesToHex(mandateAtomsCommitmentV2(m))).not.toBe(withV1AssetTag);
+  });
+
+  it("moves with either v2 root, which C does not cover", () => {
+    const moved = { ...m, counterpartyAllowlistRootV2: flipped(m.counterpartyAllowlistRootV2, 0) };
+    expect(mandateCommitment(moved)).toEqual(mandateCommitment(m));
+    expect(mandateAtomsCommitmentV2(moved)).not.toEqual(mandateAtomsCommitmentV2(m));
+    expect(mandateCommitmentV2(moved)).not.toEqual(mandateCommitmentV2(m));
+  });
+
+  it("refuses a v2 mandate outside the schema", () => {
+    expect(() => mandateAtomsCommitmentV2({ ...m, counterpartyAllowlistRootV2: new Uint8Array(31) })).toThrow("SCHEMA_BAD_ROOT");
   });
 });
 

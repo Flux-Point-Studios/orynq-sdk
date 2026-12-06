@@ -1105,5 +1105,242 @@
     "file": "steps2.generated.compact",
     "find": "  const path = st2_pa_path();\n  const memberOk = atoms.counterpartyRoot != pad(32, \"\") && allowlistRoot<2>(leaf, path) == atoms.counterpartyRoot;\n",
     "replace": "  const path = st2_pa_path();\n  const memberOk = allowlistRoot<2>(leaf, path) == atoms.counterpartyRoot;\n"
+  },
+  {
+    "id": "replay2_targets_empty",
+    "file": "state2.compact",
+    "unit": "replay2",
+    "find": "  assert(h != pad(32, \"\"), \"checkpoint holds no target\");\n",
+    "replace": ""
+  },
+  {
+    "id": "replay2_mandate_unchecked",
+    "file": "state2.compact",
+    "unit": "replay2",
+    "zkir": true,
+    "zkirCircuits": [
+      "m2_step"
+    ],
+    "find": "  assert(o.commitment == mandate, \"mandate does not match checkpoint\");\n",
+    "replace": ""
+  },
+  {
+    "id": "replay2_atoms_unchecked",
+    "file": "state2.compact",
+    "unit": "replay2",
+    "zkir": true,
+    "zkirCircuits": [
+      "st2_pa"
+    ],
+    "find": "  assert(s.atoms == atoms, \"mandate atoms do not match checkpoint\");\n",
+    "replace": ""
+  },
+  {
+    "id": "replay2_sequence_unchecked",
+    "file": "state2.compact",
+    "unit": "replay2",
+    "zkir": true,
+    "zkirCircuits": [
+      "st2_pa"
+    ],
+    "find": "  assert(s.dataSeq == nextSequence, \"noncontiguous guard sequence\");\n",
+    "replace": ""
+  },
+  {
+    "id": "replay2_prev_root_unchecked",
+    "file": "state2.compact",
+    "unit": "replay2",
+    "zkir": true,
+    "zkirCircuits": [
+      "st2_pa",
+      "st2_pd4"
+    ],
+    "find": "  hexOfBytes(s.prevRollHex as Vector<64, Uint<8>>, latestRoot as Vector<32, Uint<8>>);\n",
+    "replace": ""
+  },
+  {
+    "id": "replay2_trace_unordered",
+    "file": "state2.compact",
+    "unit": "replay2",
+    "zkir": true,
+    "zkirCircuits": [
+      "st2_pa"
+    ],
+    "find": "  assert(s.traceSeq >= nextTraceSequence, \"trace sequence must advance\");\n",
+    "replace": ""
+  },
+  {
+    "id": "replay2_root_unchecked",
+    "file": "state2.compact",
+    "unit": "replay2",
+    "zkir": true,
+    "zkirCircuits": [
+      "st2_pa"
+    ],
+    "find": "  assert(persistentHash<[Bytes<32>, Bytes<32>, Bytes<32>]>([pad(32, \"orynq:conduct:replay-targets:v2\"), s.rollAfter, l.rest]) == remaining, \"checkpoint target root mismatch\");\n",
+    "replace": ""
+  },
+  {
+    "id": "replay2_state_unlinked",
+    "file": "state2.compact",
+    "unit": "replay2",
+    "zkir": true,
+    "zkirCircuits": [
+      "st2_pa"
+    ],
+    "find": "  assert(s.stateIn == state, \"state does not continue the replay\");\n",
+    "replace": ""
+  },
+  {
+    "id": "replay2_start_state_unchecked",
+    "file": "state2.compact",
+    "unit": "replay2",
+    "zkir": true,
+    "zkirCircuits": [
+      "st2_pa"
+    ],
+    "find": "  assert(height != 0 || replayed != 0 || zero, \"start state not zero\");\n",
+    "replace": ""
+  },
+  {
+    "id": "replay2_clock_bound_unchecked",
+    "file": "state2.compact",
+    "unit": "replay2",
+    "zkir": true,
+    "zkirCircuits": [
+      "st2_pa"
+    ],
+    "find": "  assert(guardClock <= l.clockBound, \"guard clock after its bound\");\n",
+    "replace": ""
+  },
+  {
+    "id": "replay2_freshness_dropped",
+    "file": "state2.compact",
+    "unit": "replay2",
+    "zkir": true,
+    "zkirCircuits": [
+      "st2_pa"
+    ],
+    "find": "  assert(blockTimeGte(l.clockBound), \"guard clock after block time\");\n",
+    "replace": ""
+  },
+  {
+    "id": "replay2_state_not_advanced",
+    "file": "state2.compact",
+    "unit": "replay2",
+    "zkir": true,
+    "zkirCircuits": [
+      "st2_pa"
+    ],
+    "find": "  state = s.stateOut;\n",
+    "replace": ""
+  },
+  {
+    "id": "replay2_root_not_advanced",
+    "file": "state2.compact",
+    "unit": "replay2",
+    "zkir": true,
+    "zkirCircuits": [
+      "st2_pd4"
+    ],
+    "find": "  latestRoot = s.rollAfter;\n",
+    "replace": ""
+  },
+  {
+    "id": "replay2_remaining_not_advanced",
+    "file": "state2.compact",
+    "unit": "replay2",
+    "zkir": true,
+    "zkirCircuits": [
+      "st2_pd4"
+    ],
+    "find": "  remaining = l.rest;\n",
+    "replace": ""
+  },
+  {
+    "id": "replay2_trace_floor_not_advanced",
+    "file": "state2.compact",
+    "unit": "replay2",
+    "zkir": true,
+    "zkirCircuits": [
+      "st2_pd4"
+    ],
+    "find": "  nextTraceSequence = (s.traceSeq + 1) as Uint<64>;\n",
+    "replace": ""
+  },
+  {
+    "id": "replay2_sequence_not_advanced",
+    "file": "state2.compact",
+    "unit": "replay2",
+    "zkir": true,
+    "zkirCircuits": [
+      "st2_pd4"
+    ],
+    "find": "  nextSequence = (s.dataSeq + 1) as Uint<64>;\n",
+    "replace": ""
+  },
+  {
+    "id": "replay2_complete_never",
+    "file": "state2.compact",
+    "unit": "replay2",
+    "zkir": true,
+    "zkirCircuits": [
+      "st2_pd4"
+    ],
+    "find": "complete = l.rest == pad(32, \"\");",
+    "replace": "complete = false;"
+  },
+  {
+    "id": "replay2_start_sequence_dropped",
+    "file": "state2.compact",
+    "unit": "replay2",
+    "find": "  nextSequence = s.nextGuardSequence;\n",
+    "replace": ""
+  },
+  {
+    "id": "replay2_start_root_dropped",
+    "file": "state2.compact",
+    "unit": "replay2",
+    "find": "  latestRoot = s.traceRoot;\n",
+    "replace": ""
+  },
+  {
+    "id": "replay2_start_trace_floor_dropped",
+    "file": "state2.compact",
+    "unit": "replay2",
+    "find": "  nextTraceSequence = s.nextTraceSequence;\n",
+    "replace": ""
+  },
+  {
+    "id": "replay2_start_state_dropped",
+    "file": "state2.compact",
+    "unit": "replay2",
+    "find": "  state = s.state;\n",
+    "replace": ""
+  },
+  {
+    "id": "replay2_sealed_start_dropped",
+    "file": "state2.compact",
+    "unit": "replay2",
+    "find": "  start = s;\n",
+    "replace": ""
+  },
+  {
+    "id": "replay2_remaining_start_dropped",
+    "file": "state2.compact",
+    "unit": "replay2",
+    "find": "  remaining = h;\n",
+    "replace": ""
+  },
+  {
+    "id": "replay2_anchor_c",
+    "file": "replay2.compact",
+    "unit": "replay2",
+    "zkir": true,
+    "zkirCircuits": [
+      "m2_step"
+    ],
+    "find": "  assert(persistentHash<[Bytes<25>, Vector<4, Uint<8>>, Bytes<1>, Vector<16, Uint<8>>, Vector<1, Uint<8>>, Bytes<10>, Vector<8, Uint<8>>, Vector<1, Uint<8>>, Bytes<10>, Vector<8, Uint<8>>, Vector<5, Uint<8>>, Bytes<1>, Vector<3, Uint<8>>, Vector<1, Uint<8>>, Vector<1, Uint<8>>, Vector<1, Uint<8>>, Vector<1, Uint<8>>, Vector<1, Uint<8>>, Bytes<2>, Vector<32, Uint<8>>, Vector<3, Uint<8>>, Vector<1, Uint<8>>, Vector<1, Uint<8>>, Bytes<2>, Vector<32, Uint<8>>, Vector<1, Uint<8>>, Bytes<2>, Vector<32, Uint<8>>, Vector<3, Uint<8>>, Vector<1, Uint<8>>, Vector<1, Uint<8>>, Vector<1, Uint<8>>, Vector<3, Uint<8>>, Bytes<1>, Vector<1, Uint<8>>, Vector<1, Uint<8>>, Vector<1, Uint<8>>, Vector<1, Uint<8>>, Vector<1, Uint<8>>, Vector<32, Uint<8>>, Vector<32, Uint<8>>]>([\"orynq:conduct:mandate:v2|\", [171, 0, 1, 1], \"P\", mandateId, [2], \"qdid:key:z\", principalDid, [3], \"qdid:key:z\", agentDid, [4, 0, 5, 163, 0], \"c\", asset, [1], capAmount, [2], windowSeconds, [6], \"X \", counterpartyRoot, [7, 162, 0], egressMode, [1], \"X \", egressRoot, [8], \"X \", measurementRoot, [9, 162, 0], notBefore, [1], notAfter, [10, 163, 0], \"a\", committeeId, [1], threshold, [2], committeeSize, counterpartyRootV2, egressRootV2]) == s.commitment, \"mandate v2 commitment opening\");",
+    "replace": "  assert(commitment == s.commitment, \"mandate v2 commitment opening\");"
   }
 ]

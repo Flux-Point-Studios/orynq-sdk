@@ -52,6 +52,7 @@ function fakeRelease(version = "0.31.1") {
     bls_midnight_2p15: "params for k=15",
     bls_midnight_2p16: "params for k=16",
     bls_midnight_2p17: "params for k=17",
+    bls_midnight_2p18: "params for k=18",
     "dust/9/spend.prover": "dust spend prover key",
     "dust/9/spend.verifier": "dust spend verifier key",
     "dust/9/spend.bzkir": "dust spend zkir",
@@ -101,7 +102,7 @@ describe("compactc installer", () => {
     expect(execFileSync("find", [dest, params, "-type", "f"], { encoding: "utf8" })).toBe("");
   });
 
-  it("pins compactc 0.31.1 for every published platform and the k=10, 13, 14, 15, 16 and 17 parameters", () => {
+  it("pins compactc 0.31.1 for every published platform and the k=10, 13, 14, 15, 16, 17 and 18 parameters", () => {
     expect(pinned).toContain("e291b4bab4d4e857707008f8b1c25c2b8e0c843f6c737d0ee6c0d9ac69a6bbfb  compactc_v0.31.1_x86_64-unknown-linux-musl.zip");
     expect(pinned).toContain("3054ffa89d7a4dfe24afd31c27ef37e87a95757de0fc24485f335635e26dce57  x86_64-unknown-linux-musl/compactc.bin");
     expect(pinned).toContain("15646793d3ff7f36cd81aa63419163e29d9893538bb4a6911a21012e8735b537  x86_64-unknown-linux-musl/compactc");
@@ -114,9 +115,11 @@ describe("compactc installer", () => {
     expect(pinned).toContain("46b2290933cbed4c378889e4ba971f1a92888331ffb09466acd4ff61a1e2cb42  bls_midnight_2p10");
     expect(pinned).toContain("724c7c3d779148bb113c7ee9c034b2f27db16e6bdf315fde90105a9bad00b1de  bls_midnight_2p15");
     expect(pinned).toContain("4a9ef6c7c0619aab74eede44b13e753e3ba54508a02dd3b7106a949aabb73b74  bls_midnight_2p17");
-    // Exactly these six are pinned: k=18 and above stay out until a circuit that is kept needs them.
+    // The conduct v2 replay's payment and approved-egress steps are k=18.
+    expect(pinned).toContain("e8436dc5d8b598f169c127c745135d889744007e6d384ff126df8d1332522f86  bls_midnight_2p18");
+    // Exactly these seven are pinned: k=19 and above stay out until a circuit that is kept needs them.
     expect([...pinned.matchAll(/^.*bls_midnight_2p.*$/gm)].map(([line]) => line.replace(/^[0-9a-f]{64} {2}/, ""))).toEqual(
-      [10, 13, 14, 15, 16, 17].map(k => `bls_midnight_2p${k}`),
+      [10, 13, 14, 15, 16, 17, 18].map(k => `bls_midnight_2p${k}`),
     );
     // The DUST spend circuit (k=13) whose proof pays every registry transaction's fee, as
     // midnight-ledger 8.1.3 pins it in ledger/static/dust/*.sha256.

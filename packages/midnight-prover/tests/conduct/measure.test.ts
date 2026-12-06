@@ -84,7 +84,7 @@ socket.on("connect", () => socket.destroy());
   // A host that holds a file for every k a conduct circuit is pinned at, k=18 included, which the installer does not pin.
   const more = join(scratch, "params-18");
   mkdirSync(more);
-  for (const k of [10, 13, 14, 15, 16, 17, 18]) writeFileSync(join(more, `bls_midnight_2p${k}`), "");
+  for (const k of [10, 13, 14, 15, 16, 17, 18, 19]) writeFileSync(join(more, `bls_midnight_2p${k}`), "");
 
   it("a dry run of the k=17 step circuits names what it would measure and starts nothing", () => {
     const steps = Object.entries(pins.units.steps!.circuits).filter(([, pin]) => pin.k === 17).map(([id]) => id);
@@ -108,11 +108,22 @@ socket.on("connect", () => socket.destroy());
     expect(existsSync(out("steps2"))).toBe(false);
   });
 
-  it("refuses a k above 17 even where a parameter file of that size is present: keys and proofs above k=17 are out of scope", () => {
-    expect(pins.units.steps!.circuits.st_pa_max_d8!.k).toBe(18);
-    for (const circuits of ["st_pa_max_d8", "st_pa,st_pa_max_d8"]) {
+  it("a dry run of the v2 replay circuits names each at its k and pinned parameters and starts nothing", () => {
+    // Its step classes share the steps2 classes' names, so a run selects each as replay2/<name>.
+    const replay2 = Object.entries(pins.units.replay2!.circuits).map(([id, pin]) => ({ id: `replay2/${id}`, unit: "replay2", k: pin.k, params: `bls_midnight_2p${pin.k}` }));
+    expect(replay2.map(c => c.k).sort()).toContain(18);
+    const run = measure(["--dry-run", "--circuits", replay2.map(c => c.id).join(","), "--out", out("replay2")], { MIDNIGHT_PP: more });
+    expect(run.status).toBe(0);
+    expect((JSON.parse(run.stdout) as { circuits: unknown[] }).circuits).toEqual(replay2);
+    expect(run.activity).toEqual([]);
+    expect(existsSync(out("replay2"))).toBe(false);
+  });
+
+  it("refuses a k above 18 even where a parameter file of that size is present: keys and proofs above k=18 are out of scope", () => {
+    expect(benchPins.groups.spandeep!.circuits.b_span_d16_s1!.k).toBe(19);
+    for (const circuits of ["b_span_d16_s1", "st_pa,b_span_d16_s1"]) {
       const run = measure(["--dry-run", "--circuits", circuits, "--out", out("y")], { MIDNIGHT_PP: more });
-      expect(run.stderr).toContain("st_pa_max_d8 is pinned at k=18; keys and proofs above k=17 are out of scope");
+      expect(run.stderr).toContain("b_span_d16_s1 is pinned at k=19; keys and proofs above k=18 are out of scope");
       expect(run.status).toBe(2);
       expect(run.stdout).toBe("");
       expect(run.activity).toEqual([]);
@@ -120,9 +131,9 @@ socket.on("connect", () => socket.destroy());
     }
   });
 
-  it("refuses a k above 17 whose parameter file is absent without a download", () => {
-    const run = measure(["--dry-run", "--circuits", "st_pa_max_d8", "--out", out("y18")]);
-    expect(run.stderr).toContain("params 2p18 absent; refusing download");
+  it("refuses a k above 18 whose parameter file is absent without a download", () => {
+    const run = measure(["--dry-run", "--circuits", "b_span_d16_s1", "--out", out("y19")]);
+    expect(run.stderr).toContain("params 2p19 absent; refusing download");
     expect(run.status).toBe(2);
     expect(run.activity).toEqual([]);
   });
@@ -232,12 +243,11 @@ socket.on("connect", () => socket.destroy());
     expect(run.status).toBe(0);
     const { unmeasured } = JSON.parse(run.stdout) as { unmeasured: { id: string; k: number; status: string }[] };
     const status = (id: string) => unmeasured.find(u => u.id === id)?.status;
-    expect(status("st_pa_max_d8")).toBe("UNMEASURED: k=18 is above this tool's limit of k=17, and the installer pins no 2p18 params");
-    expect(status("b_span_d16_s1")).toBe("UNMEASURED: k=19 is above this tool's limit of k=17, and the installer pins no 2p19 params");
-    for (const id of ["st_pa", "check_verdict", "m_step", "m_base"]) expect(status(id)).toBe("not selected in this run");
+    expect(status("b_span_d16_s1")).toBe("UNMEASURED: k=19 is above this tool's limit of k=18, and the installer pins no 2p19 params");
+    for (const id of ["st_pa", "st_pa_max_d8", "check_verdict", "m_step", "m_base", "st2_pd4"]) expect(status(id)).toBe("not selected in this run");
     expect(status("ev_pa_ascii_min")).toBeUndefined();
-    expect(unmeasured.filter(u => u.status.startsWith("UNMEASURED")).map(u => u.k).every(k => k > 17)).toBe(true);
-    expect(unmeasured.filter(u => u.k > 17).every(u => u.status.startsWith(`UNMEASURED: k=${u.k} is above`))).toBe(true);
+    expect(unmeasured.filter(u => u.status.startsWith("UNMEASURED")).map(u => u.k).every(k => k > 18)).toBe(true);
+    expect(unmeasured.filter(u => u.k > 18).every(u => u.status.startsWith(`UNMEASURED: k=${u.k} is above`))).toBe(true);
     expect(run.activity).toEqual([]);
   });
 

@@ -89,7 +89,7 @@ const rereview = [
   ["A07_digest_copy_removed", "actions.ts", "export function actionDigest(action: GuardAction): Uint8Array {\n  action = { ...action };\n", "export function actionDigest(action: GuardAction): Uint8Array {\n"],
   ["C01_committee_utf16_bound", "codec.ts", "Buffer.byteLength(d.committeeId, \"utf8\") > 128", "d.committeeId.length > 128"],
   ["C02_member_byte_bound_removed", "allowlist.ts", " || Buffer.byteLength(member, \"utf8\") > 256)", ")"],
-  ["C03_allowlist_snapshot_removed", "allowlist.ts", "  members = Array.from(members);\n", ""],
+  ["C03_allowlist_snapshot_removed", "allowlist.ts", "  members = Array.from(members);\n  if (members.length === 0) return new Uint8Array(ZERO_ROOT_32);\n  return rootOver(members.map(allowlistLeaf));", "  if (members.length === 0) return new Uint8Array(ZERO_ROOT_32);\n  return rootOver(members.map(allowlistLeaf));"],
   ["C04_mandate_snapshot_removed", "codec.ts", "  m = {\n    ...fields,", "  const _snapshot = {\n    ...fields,"],
   ["C05_decode_copy_removed", "codec.ts", "return cborMapToMandate(cborDecode(Uint8Array.from(bytes)));", "return cborMapToMandate(cborDecode(bytes));"],
   ["C06_commitment_copy_removed", "commitment.ts", "    body = Uint8Array.from(mandate);\n", "    body = mandate;\n"],
@@ -226,4 +226,28 @@ const mandateV2 = [
   ["MV05_v2_tree_unwrapped", "allowlist.ts", "members.map(member => allowlistLeafV2(allowlistLeaf(member)))", "members.map(allowlistLeaf)"],
 ];
 
-export const mutants = [...review, ...rereview, ...accounting, ...appendContract, ...skeptic, ...confirmedHead, ...endorsementControls, ...guardV2, ...guardV2Review, ...mandateV2];
+// The two trace pins of #279: a non-custom event before a v2 event, and a re-read of the caller's event through a
+// property descriptor or an `in` test.
+const tracePins = [
+  ["T01_dedicated_trace_skips_non_custom", "events.ts", "  const last = run.events.at(-1);\n", "  const last = run.events.filter(traced => traced.kind === \"custom\").at(-1);\n"],
+  ["T02_snapshot_rereads_source_descriptor", "events.ts", "DENIAL_KEYS.some(key => Object.hasOwn(event, key))", "DENIAL_KEYS.some(key => Object.hasOwn(source, key))"],
+  ["T03_snapshot_rereads_source_has", "events.ts", "DENIAL_KEYS.some(key => Object.hasOwn(event, key))", "DENIAL_KEYS.some(key => key in source)"],
+];
+
+// Mandate v2 K2: the v2 asset digest and the v2 roots, read from the mandate.
+const atomsV2 = [
+  ["MV06_k2_v1_asset_tag", "mandate-v2.ts", "hexToBytes(assetDigestHex(spendCap.asset))", "new Uint8Array(createHash(\"sha256\").update(spendCap.asset).digest())"],
+  ["MV07_k2_v1_roots", "mandate-v2.ts", "Uint8Array.of(Number(egressPolicy.mode)), counterparty, egress,", "Uint8Array.of(Number(egressPolicy.mode)), v1.counterpartyAllowlistRoot, v1.egressPolicy.allowlistRoot,"],
+];
+
+// Checkpoint v2: its own domains, its own generation in the chain, and a new trace only with the log and the state carried.
+const checkpointV2 = [
+  ["CV01_v2_restart_drops_state", "checkpoint.ts", " && start.nextGuardSequence === end.nextGuardSequence && start.state === end.state", " && start.nextGuardSequence === end.nextGuardSequence"],
+  ["CV02_v2_restart_drops_sequence", "checkpoint.ts", " && start.nextGuardSequence === end.nextGuardSequence && start.state === end.state", " && start.state === end.state"],
+  ["CV03_v2_digest_under_v1_domain", "checkpoint.ts", "digest: \"orynq:conduct:checkpoint:v2\" }", "digest: DOMAIN }"],
+  ["CV04_v2_body_under_v1_domain", "checkpoint.ts", "body: \"orynq:conduct:checkpoint-body:v2\",", "body: BODY_DOMAIN,"],
+  ["CV06_v2_genesis_any_sequence", "checkpoint.ts", "genesis: start => newTrace(start) && start.nextGuardSequence === 0n,", "genesis: start => newTrace(start),"],
+  ["CV07_v2_new_trace_keeps_floor", "checkpoint.ts", "start.traceRoot === CONDUCT_GENESIS_CURSOR.traceRoot && start.nextTraceSequence === 0n", "start.traceRoot === CONDUCT_GENESIS_CURSOR.traceRoot"],
+];
+
+export const mutants = [...review, ...rereview, ...accounting, ...appendContract, ...skeptic, ...confirmedHead, ...endorsementControls, ...guardV2, ...guardV2Review, ...mandateV2, ...tracePins, ...atomsV2, ...checkpointV2];

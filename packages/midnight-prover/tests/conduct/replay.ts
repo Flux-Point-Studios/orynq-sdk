@@ -9,7 +9,8 @@ import {
 } from "@fluxpointstudios/orynq-sdk-conduct";
 import { replayDeployState, type ReplayBuild, type ReplayCheckpoint, type ReplayContract, type ReplayLedger } from "../../src/conduct-replay.js";
 import { addSpan, createTrace } from "@fluxpointstudios/orynq-sdk-process-trace";
-import { loadUnit, prepareStatefulCheck, type UnitModule } from "./harness.js";
+import { loadUnit, prepareStatefulCheck, type CheckTimes, type UnitModule } from "./harness.js";
+import type { ReplayCallV2 } from "../../src/conduct/replay-v2.js";
 import { stepOpeningOf, stepWitnessFunctions, type StepOpening, type StepWorld } from "../../src/conduct/step-opening.js";
 
 /**
@@ -59,24 +60,29 @@ export async function deployState(state: L8.ContractState | L9.ContractState, un
   const deployTransaction = (await unproven.prove(NO_PROOFS as never, lib.CostModel.initialCostModel())).bind().serialize();
   const ledgerOf = (current: L9.ContractState) => module.ledger(runtime.StateValue.decode(current.data.state.encode() as never));
   let current = lib.ContractState.deserialize(state.serialize());
+  // Runs a circuit call in the unit's JS with every assert live at block time `time` and, when it is accepted, advances the state.
+  const call = ({ circuit, witnesses, args }: ReplayCallV2, time?: bigint) => {
+    const context = runtime.createCircuitContext(address, coin, runtime.StateValue.decode(current.data.state.encode() as never), undefined,
+      undefined, undefined, time === undefined ? undefined : Number(time));
+    const result = new module.Contract(stepWitnessFunctions(witnesses)).circuits[circuit]!(context, ...args);
+    const next = lib.ContractState.deserialize(current.serialize());
+    next.data = new lib.ChargedState(lib.StateValue.decode(result.context.currentQueryContext.state.state.encode() as never));
+    current = next;
+    return ledgerOf(next);
+  };
+  // `prover`, the deployment's unit unless named, writes the call's transcript and its own ZKIR checks it.
+  const zkCall = async ({ circuit, witnesses, args }: ReplayCallV2, times?: CheckTimes, prover = unit) => {
+    const asLedger8 = new L8.ContractState();
+    asLedger8.data = new L8.ChargedState(L8.StateValue.decode(current.data.state.encode() as never));
+    return (await prepareStatefulCheck(prover, circuit, stepWitnessFunctions(witnesses), args, asLedger8, address, coin, times)).check();
+  };
+  const v1Call = (o: StepOpening, claim = {}): ReplayCallV2 => ({ circuit: o.circuit, witnesses: o.witnesses, args: [{ ...o.statement, ...claim }] });
   return {
-    address, ledgerVersion, deployTransaction,
+    address, ledgerVersion, deployTransaction, call, zkCall,
     ledger: () => ledgerOf(current),
     contractState: () => current.serialize(),
-    js(o: StepOpening, claim = {}) {
-      const context = runtime.createCircuitContext(address, coin, runtime.StateValue.decode(current.data.state.encode() as never), undefined);
-      const result = new module.Contract(stepWitnessFunctions(o.witnesses)).circuits[o.circuit]!(context, { ...o.statement, ...claim });
-      const next = lib.ContractState.deserialize(current.serialize());
-      next.data = new lib.ChargedState(lib.StateValue.decode(result.context.currentQueryContext.state.state.encode() as never));
-      current = next;
-      return ledgerOf(next);
-    },
-    // `prover`, the deployment's unit unless named, writes the step's transcript and its own ZKIR checks it.
-    async zk(o: StepOpening, claim = {}, prover = unit) {
-      const asLedger8 = new L8.ContractState();
-      asLedger8.data = new L8.ChargedState(L8.StateValue.decode(current.data.state.encode() as never));
-      return (await prepareStatefulCheck(prover, o.circuit, stepWitnessFunctions(o.witnesses), [{ ...o.statement, ...claim }], asLedger8, address, coin)).check();
-    },
+    js: (o: StepOpening, claim = {}) => call(v1Call(o, claim)),
+    zk: (o: StepOpening, claim = {}, prover = unit) => zkCall(v1Call(o, claim), undefined, prover),
   };
 }
 export type ReplayDeployment = Awaited<ReturnType<typeof deployState>>;

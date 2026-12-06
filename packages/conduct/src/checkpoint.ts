@@ -37,6 +37,39 @@ export interface ConductCheckpointV1 {
   readonly measurementDigest: string;
 }
 
+/** The generation of the conduct v2 replay, whose checkpoints carry it as `generation`; a v1 checkpoint carries none. */
+export const CONDUCT_REPLAY_V2 = "orynq:conduct-replay:v2";
+
+/**
+ * Where a v2 replay stands between two guard events: the trace's rolling root, the next guard log sequence, the least
+ * trace sequence the next event may carry, and the salted commitment to the window, spend and clocks, which stay private.
+ */
+export interface ConductReplayCursorV2 {
+  readonly traceRoot: string;
+  readonly nextGuardSequence: bigint;
+  readonly nextTraceSequence: bigint;
+  readonly state: string;
+}
+
+/** One checkpoint of a v2 mandate's chain: as a v1 checkpoint, under the v2 generation, its mandate C2 and v2 cursors. */
+export interface ConductCheckpointV2 {
+  readonly generation: typeof CONDUCT_REPLAY_V2;
+  readonly network: string;
+  readonly contractAddress: string;
+  readonly provider: string;
+  readonly guardRunId: string;
+  readonly mandateCommitment: string;
+  readonly height: bigint;
+  readonly predecessorRoot: string;
+  readonly start: ConductReplayCursorV2;
+  readonly end: ConductReplayCursorV2;
+  readonly verifierKeysDigest: string;
+  readonly measurementDigest: string;
+}
+
+export type ConductCheckpoint = ConductCheckpointV1 | ConductCheckpointV2;
+export type ConductCursor = ConductReplayCursor | ConductReplayCursorV2;
+
 export interface ConductCheckpointTrust {
   readonly publicKeys: readonly string[];
   readonly threshold: number;
@@ -48,7 +81,7 @@ export interface ConductCheckpointSignature {
 }
 
 export interface ConductCheckpointLink {
-  readonly checkpoint: ConductCheckpointV1;
+  readonly checkpoint: ConductCheckpoint;
   readonly endorsements: readonly ConductCheckpointSignature[];
 }
 
@@ -95,7 +128,39 @@ const U64_MAX = (1n << 64n) - 1n;
 // The longest endorsement list verification reads, as entries per roster key.
 const MAX_ENTRIES_PER_KEY = 2;
 const COUNTERS = ["nextGuardSequence", "nextTraceSequence", "windowIndex", "spent", "lastTimestamp", "lastGuardClock"] as const;
-const CURSOR_KEYS = ["traceRoot", ...COUNTERS];
+
+type CursorField = readonly [name: string, kind: "hash" | "u64"];
+type Cursor = Readonly<Record<string, string | bigint>>;
+/** A checkpoint generation: its cursor's fields in digest order, its digest domains and its chain rules. */
+interface Generation {
+  readonly cursor: readonly CursorField[];
+  readonly domains: { readonly root: string; readonly body: string; readonly digest: string };
+  /** Whether a mandate's first checkpoint may start at `start`. */
+  readonly genesis: (start: Cursor) => boolean;
+  /** Whether a checkpoint may start at `start` after one that ended at `end`. */
+  readonly continues: (start: Cursor, end: Cursor) => boolean;
+}
+const cursorsEqualIn = (fields: readonly CursorField[], a: Cursor, b: Cursor): boolean => fields.every(([name]) => a[name] === b[name]);
+const V1_CURSOR: readonly CursorField[] = [["traceRoot", "hash"], ...COUNTERS.map(name => [name, "u64"] as const)];
+const V2_CURSOR: readonly CursorField[] = [["traceRoot", "hash"], ["nextGuardSequence", "u64"], ["nextTraceSequence", "u64"], ["state", "hash"]];
+const V1: Generation = {
+  cursor: V1_CURSOR,
+  domains: { root: ROOT_DOMAIN, body: BODY_DOMAIN, digest: DOMAIN },
+  genesis: start => cursorsEqualIn(V1_CURSOR, start, CONDUCT_GENESIS_CURSOR as unknown as Cursor),
+  continues: (start, end) => cursorsEqualIn(V1_CURSOR, start, end),
+};
+// A v2 run's trace is dedicated to it and a restarted process opens a new one, so a v2 checkpoint may start a new trace
+// (the process-trace genesis root, trace sequence 0); the guard log and the state carry over exactly either way. The
+// first checkpoint's state is salted, so only the contract, which opens it, sees that it is the zero state.
+const newTrace = (start: Cursor) => start.traceRoot === CONDUCT_GENESIS_CURSOR.traceRoot && start.nextTraceSequence === 0n;
+const V2: Generation = {
+  cursor: V2_CURSOR,
+  domains: { root: "orynq:conduct:checkpoint-root:v2", body: "orynq:conduct:checkpoint-body:v2", digest: "orynq:conduct:checkpoint:v2" },
+  genesis: start => newTrace(start) && start.nextGuardSequence === 0n,
+  continues: (start, end) => cursorsEqualIn(V2_CURSOR, start, end)
+    || (newTrace(start) && start.nextGuardSequence === end.nextGuardSequence && start.state === end.state),
+};
+const generationOf = (checkpoint: ConductCheckpoint): Generation => (Object.hasOwn(checkpoint, "generation") ? V2 : V1);
 const CHECKPOINT_KEYS = ["network", "contractAddress", "provider", "guardRunId", "mandateCommitment", "height", "predecessorRoot", "start", "end",
   "verifierKeysDigest", "measurementDigest"];
 
@@ -129,21 +194,38 @@ function requirePrimeOrderPoint(bytes: Uint8Array): void {
   if (point.isSmallOrder() || !point.isTorsionFree()) throw new TypeError("Invalid checkpoint signing point");
 }
 
-/** A frozen plain copy of a replay cursor, each field read once and checked. */
-export function snapshotConductCursor(source: ConductReplayCursor): ConductReplayCursor {
-  const cursor = snapshotRecord(source, CURSOR_KEYS, "Invalid checkpoint cursor");
-  hex(cursor.traceRoot, 32);
-  for (const name of COUNTERS) u64(cursor[name], name);
-  return cursor as unknown as ConductReplayCursor;
+function snapshotCursorIn(generation: Generation, source: unknown): Cursor {
+  const cursor = snapshotRecord(source, generation.cursor.map(([name]) => name), "Invalid checkpoint cursor");
+  for (const [name, kind] of generation.cursor) {
+    if (kind === "hash") hex(cursor[name], 32);
+    else u64(cursor[name], name);
+  }
+  return cursor as Cursor;
 }
 
-/** A frozen plain copy of a checkpoint and its cursors, each field read once and checked; every entry point starts here. */
-export function snapshotConductCheckpoint(source: ConductCheckpointV1): ConductCheckpointV1 {
-  const fields = snapshotRecord(source, CHECKPOINT_KEYS, "Invalid checkpoint");
+/** A frozen plain copy of a v1 replay cursor, each field read once and checked. */
+export function snapshotConductCursor(source: ConductReplayCursor): ConductReplayCursor {
+  return snapshotCursorIn(V1, source) as unknown as ConductReplayCursor;
+}
+
+/** A frozen plain copy of a v2 replay cursor, each field read once and checked. */
+export function snapshotConductCursorV2(source: ConductReplayCursorV2): ConductReplayCursorV2 {
+  return snapshotCursorIn(V2, source) as unknown as ConductReplayCursorV2;
+}
+
+/**
+ * A frozen plain copy of a checkpoint and its cursors, each field read once and checked; every entry point starts here. A
+ * checkpoint with no `generation` is v1; one with `generation` must name `CONDUCT_REPLAY_V2` and carry v2 cursors.
+ */
+export function snapshotConductCheckpoint<C extends ConductCheckpoint>(source: C): C {
+  const fields = snapshotRecord(source, CHECKPOINT_KEYS, "Invalid checkpoint", ["generation"]);
+  const v2 = Object.hasOwn(fields, "generation");
+  if (v2 && fields.generation !== CONDUCT_REPLAY_V2) throw new TypeError("Invalid checkpoint generation");
+  const generation = v2 ? V2 : V1;
   for (const name of ["network", "contractAddress", "provider", "guardRunId"] as const) identifier(fields[name]);
   for (const name of ["mandateCommitment", "predecessorRoot", "verifierKeysDigest", "measurementDigest"] as const) hex(fields[name], 32);
   u64(fields.height, "height");
-  return Object.freeze({ ...fields, start: snapshotConductCursor(fields.start as ConductReplayCursor), end: snapshotConductCursor(fields.end as ConductReplayCursor) }) as unknown as ConductCheckpointV1;
+  return Object.freeze({ ...fields, start: snapshotCursorIn(generation, fields.start), end: snapshotCursorIn(generation, fields.end) }) as unknown as C;
 }
 
 /** A frozen plain copy of a trust policy whose threshold exceeds half its roster of distinct prime-order keys. */
@@ -225,7 +307,7 @@ const entryBound = (schedule: ConductTrustSchedule): number => MAX_ENTRIES_PER_K
 
 function linkOf(source: unknown, bound: number): ConductCheckpointLink {
   const fields = snapshotRecord(source, ["checkpoint", "endorsements"], "Invalid checkpoint link");
-  return Object.freeze({ checkpoint: snapshotConductCheckpoint(fields.checkpoint as ConductCheckpointV1), endorsements: snapshotEndorsements(fields.endorsements, bound) });
+  return Object.freeze({ checkpoint: snapshotConductCheckpoint(fields.checkpoint as ConductCheckpoint), endorsements: snapshotEndorsements(fields.endorsements, bound) });
 }
 
 /**
@@ -236,35 +318,40 @@ export function snapshotConductLink(source: ConductCheckpointLink, schedule: Con
   return linkOf(source, entryBound(snapshotConductTrustSchedule(schedule)));
 }
 
-const cursorBody = (cursor: ConductReplayCursor): [Uint8Array, ...bigint[]] => [hexToBytes(cursor.traceRoot), ...COUNTERS.map(name => cursor[name])];
-const cursorsEqual = (a: ConductReplayCursor, b: ConductReplayCursor): boolean => a.traceRoot === b.traceRoot && COUNTERS.every(name => a[name] === b[name]);
+const cursorBody = (generation: Generation, cursor: Cursor): CborValue[] =>
+  generation.cursor.map(([name, kind]) => (kind === "hash" ? hexToBytes(cursor[name] as string) : cursor[name] as bigint));
+const cursorOf = (cursor: ConductCursor): Cursor => cursor as unknown as Cursor;
 
-function rootOf(checkpoint: ConductCheckpointV1): string {
-  const { mandateCommitment, height, predecessorRoot, start, end } = checkpoint;
-  if ((height === 0n) !== (predecessorRoot === CONDUCT_CHAIN_GENESIS_ROOT) || (height === 0n && !cursorsEqual(start, CONDUCT_GENESIS_CURSOR))) {
+function rootOf(checkpoint: ConductCheckpoint): string {
+  const generation = generationOf(checkpoint);
+  const { mandateCommitment, height, predecessorRoot } = checkpoint;
+  const [start, end] = [cursorOf(checkpoint.start), cursorOf(checkpoint.end)];
+  if ((height === 0n) !== (predecessorRoot === CONDUCT_CHAIN_GENESIS_ROOT) || (height === 0n && !generation.genesis(start))) {
     throw new TypeError("A checkpoint starts at the chain genesis at height 0 and only there");
   }
-  const body = [ROOT_DOMAIN, hexToBytes(mandateCommitment), height, hexToBytes(predecessorRoot), cursorBody(start), cursorBody(end)];
+  const body = [generation.domains.root, hexToBytes(mandateCommitment), height, hexToBytes(predecessorRoot), cursorBody(generation, start), cursorBody(generation, end)];
   return createHash("sha256").update(cborEncode(body)).digest("hex");
 }
 
 // The checkpoint's context, mandate, height, predecessor root and root, in the order both of its digests carry them.
-function bodyFields(checkpoint: ConductCheckpointV1): CborValue[] {
+function bodyFields(checkpoint: ConductCheckpoint): CborValue[] {
   const { network, contractAddress, provider, guardRunId, mandateCommitment, height, predecessorRoot, verifierKeysDigest, measurementDigest } = checkpoint;
   return [network, contractAddress, provider, guardRunId, hexToBytes(mandateCommitment), height, hexToBytes(predecessorRoot), hexToBytes(rootOf(checkpoint)),
     hexToBytes(verifierKeysDigest), hexToBytes(measurementDigest)];
 }
 
 const trustBody = (trust: ConductCheckpointTrust): [bigint, Uint8Array[]] => [BigInt(trust.threshold), [...trust.publicKeys].sort().map(key => hexToBytes(key))];
-const digestOf = (checkpoint: ConductCheckpointV1, trust: ConductCheckpointTrust): Uint8Array =>
-  new Uint8Array(createHash("sha256").update(cborEncode([DOMAIN, ...bodyFields(checkpoint), ...trustBody(trust)])).digest());
-const bodyDigestOf = (checkpoint: ConductCheckpointV1): Uint8Array =>
-  new Uint8Array(createHash("sha256").update(cborEncode([BODY_DOMAIN, ...bodyFields(checkpoint)])).digest());
+const digestOf = (checkpoint: ConductCheckpoint, trust: ConductCheckpointTrust): Uint8Array =>
+  new Uint8Array(createHash("sha256").update(cborEncode([generationOf(checkpoint).domains.digest, ...bodyFields(checkpoint), ...trustBody(trust)])).digest());
+const bodyDigestOf = (checkpoint: ConductCheckpoint): Uint8Array =>
+  new Uint8Array(createHash("sha256").update(cborEncode([generationOf(checkpoint).domains.body, ...bodyFields(checkpoint)])).digest());
 
-function followsOf(checkpoint: ConductCheckpointV1, predecessor: ConductCheckpointV1 | null): boolean {
+function followsOf(checkpoint: ConductCheckpoint, predecessor: ConductCheckpoint | null): boolean {
   if (predecessor === null) return checkpoint.height === 0n;
-  return checkpoint.network === predecessor.network && checkpoint.mandateCommitment === predecessor.mandateCommitment && checkpoint.height === predecessor.height + 1n &&
-    checkpoint.predecessorRoot === rootOf(predecessor) && cursorsEqual(checkpoint.start, predecessor.end);
+  // A cursor of one generation is never equal to one of the other: each lacks fields the other's rule compares.
+  return checkpoint.network === predecessor.network && checkpoint.mandateCommitment === predecessor.mandateCommitment &&
+    checkpoint.height === predecessor.height + 1n && checkpoint.predecessorRoot === rootOf(predecessor) &&
+    generationOf(checkpoint).continues(cursorOf(checkpoint.start), cursorOf(predecessor.end));
 }
 
 // Whether `signature` is a strict Ed25519 signature over `digest` by a key of `roster`, named exactly as the roster names it.
@@ -280,7 +367,7 @@ function signsDigest(digest: Uint8Array, roster: ReadonlySet<string>, publicKey:
   return ed25519.verify(bytes, digest, hexToBytes(publicKey), { zip215: false });
 }
 
-function signersOf(checkpoint: ConductCheckpointV1, trust: ConductCheckpointTrust, endorsements: readonly ConductCheckpointSignature[]): ReadonlySet<string> {
+function signersOf(checkpoint: ConductCheckpoint, trust: ConductCheckpointTrust, endorsements: readonly ConductCheckpointSignature[]): ReadonlySet<string> {
   const digest = digestOf(checkpoint, trust);
   const roster = new Set(trust.publicKeys);
   const signers = new Set<string>();
@@ -301,7 +388,7 @@ const trustDigestOf = (trust: ConductCheckpointTrust): string => createHash("sha
  * and start and end cursors. Through the predecessor root it commits to the whole chain below it. A checkpoint at height
  * 0, and only there, has the genesis predecessor root and starts at `CONDUCT_GENESIS_CURSOR`.
  */
-export function conductCheckpointRoot(checkpoint: ConductCheckpointV1): string {
+export function conductCheckpointRoot(checkpoint: ConductCheckpoint): string {
   return rootOf(snapshotConductCheckpoint(checkpoint));
 }
 
@@ -309,7 +396,7 @@ export function conductCheckpointRoot(checkpoint: ConductCheckpointV1): string {
  * The SHA-256 digest of a domain-tagged canonical CBOR array of the checkpoint's context, its mandate, height,
  * predecessor root and root, and the pinned quorum policy. The threshold must exceed half the roster.
  */
-export function conductCheckpointDigest(checkpoint: ConductCheckpointV1, trust: ConductCheckpointTrust): Uint8Array {
+export function conductCheckpointDigest(checkpoint: ConductCheckpoint, trust: ConductCheckpointTrust): Uint8Array {
   return digestOf(snapshotConductCheckpoint(checkpoint), snapshotConductTrust(trust));
 }
 
@@ -323,11 +410,11 @@ export function conductTrustDigest(trust: ConductCheckpointTrust): string {
  * `orynq:conduct:checkpoint-body:v1` and every checkpoint field but the endorsements (its context, mandate, height,
  * predecessor root, and through its root both cursors).
  */
-export function conductCheckpointBodyDigest(checkpoint: ConductCheckpointV1): Uint8Array {
+export function conductCheckpointBodyDigest(checkpoint: ConductCheckpoint): Uint8Array {
   return bodyDigestOf(snapshotConductCheckpoint(checkpoint));
 }
 
-const chainDigestOf = (checkpoints: readonly ConductCheckpointV1[]): string =>
+const chainDigestOf = (checkpoints: readonly ConductCheckpoint[]): string =>
   createHash("sha256").update(cborEncode([CHAIN_DOMAIN, ...checkpoints.map(bodyDigestOf)])).digest("hex");
 
 /**
@@ -335,8 +422,8 @@ const chainDigestOf = (checkpoints: readonly ConductCheckpointV1[]): string =>
  * order: what a rotation pins for an ended mandate. A checkpoint's root fixes its predecessors' cursors through their
  * roots but not their labels, so the pin covers every body.
  */
-export function conductChainDigest(checkpoints: readonly ConductCheckpointV1[]): string {
-  const chain = snapshotList(checkpoints, "Invalid checkpoint chain").map(checkpoint => snapshotConductCheckpoint(checkpoint as ConductCheckpointV1));
+export function conductChainDigest(checkpoints: readonly ConductCheckpoint[]): string {
+  const chain = snapshotList(checkpoints, "Invalid checkpoint chain").map(checkpoint => snapshotConductCheckpoint(checkpoint as ConductCheckpoint));
   if (chain.length === 0) throw new TypeError("Invalid checkpoint chain");
   return chainDigestOf(chain);
 }
@@ -353,14 +440,18 @@ export function conductVerifierKeysDigest(keys: Readonly<Record<string, Uint8Arr
 }
 
 /** Whether two replay cursors are the same cursor. */
-export const conductCursorsEqual = (a: ConductReplayCursor, b: ConductReplayCursor): boolean => cursorsEqual(snapshotConductCursor(a), snapshotConductCursor(b));
+export function conductCursorsEqual(a: ConductCursor, b: ConductCursor): boolean {
+  const first = snapshotRecord(a, ["traceRoot"], "Invalid checkpoint cursor", [...COUNTERS, "state"]);
+  const generation = Object.hasOwn(first, "state") ? V2 : V1;
+  return cursorsEqualIn(generation.cursor, snapshotCursorIn(generation, first), snapshotCursorIn(generation, b));
+}
 
 /**
  * Whether `checkpoint` is the next link after `predecessor` (same network and mandate, the next height, `predecessorRoot`
  * equal to its root, start cursor equal to its end cursor), or opens its mandate's chain at height 0 where `predecessor`
  * is null.
  */
-export function conductCheckpointFollows(checkpoint: ConductCheckpointV1, predecessor: ConductCheckpointV1 | null): boolean {
+export function conductCheckpointFollows(checkpoint: ConductCheckpoint, predecessor: ConductCheckpoint | null): boolean {
   return followsOf(snapshotConductCheckpoint(checkpoint), predecessor === null ? null : snapshotConductCheckpoint(predecessor));
 }
 
@@ -370,7 +461,7 @@ export function conductCheckpointFollows(checkpoint: ConductCheckpointV1, predec
  * skipped, and each entry's key and signature are read once.
  */
 export function conductCheckpointSigners(
-  checkpoint: ConductCheckpointV1,
+  checkpoint: ConductCheckpoint,
   trust: ConductCheckpointTrust,
   endorsements: readonly ConductCheckpointSignature[],
 ): ReadonlySet<string> {
@@ -394,10 +485,10 @@ export function conductCheckpointSigners(
  * itself be verified.
  */
 export function verifyConductCheckpoint(
-  expected: ConductCheckpointV1,
+  expected: ConductCheckpoint,
   schedule: ConductTrustSchedule,
   endorsements: readonly ConductCheckpointSignature[],
-  predecessor: ConductCheckpointV1 | null,
+  predecessor: ConductCheckpoint | null,
 ): boolean {
   try {
     const current = snapshotConductTrustSchedule(schedule).at(-1)!;
@@ -430,7 +521,7 @@ export function verifyConductCheckpointChain(links: readonly ConductCheckpointLi
     const mandate = genesis.checkpoint.mandateCommitment;
     const epoch = epochs.find(candidate => Object.hasOwn(candidate.mandates, mandate));
     if (epoch === undefined || genesis.checkpoint.network !== epoch.network) return false;
-    let previous: ConductCheckpointV1 | null = null;
+    let previous: ConductCheckpoint | null = null;
     for (const link of chain) {
       if (!followsOf(link.checkpoint, previous) || !hasQuorum(link, epoch.trust)) return false;
       previous = link.checkpoint;
@@ -465,7 +556,7 @@ export function snapshotConductSigner(source: ConductSigner): ConductSigner {
   return Object.freeze({ publicKey, claim, sign });
 }
 
-function operatorSignedOf(checkpoint: ConductCheckpointV1, operatorPublicKey: unknown, signature: unknown): boolean {
+function operatorSignedOf(checkpoint: ConductCheckpoint, operatorPublicKey: unknown, signature: unknown): boolean {
   try {
     requirePrimeOrderPoint(hex(operatorPublicKey, 32));
     return typeof signature === "string" && signsDigest(bodyDigestOf(checkpoint), new Set([operatorPublicKey as string]), operatorPublicKey as string, signature);
@@ -476,7 +567,7 @@ function operatorSignedOf(checkpoint: ConductCheckpointV1, operatorPublicKey: un
 }
 
 /** Whether `signature` is `operatorPublicKey`'s strict Ed25519 signature over the checkpoint's body digest. */
-export function conductOperatorSigned(checkpoint: ConductCheckpointV1, operatorPublicKey: string, signature: string): boolean {
+export function conductOperatorSigned(checkpoint: ConductCheckpoint, operatorPublicKey: string, signature: string): boolean {
   try {
     return operatorSignedOf(snapshotConductCheckpoint(checkpoint), operatorPublicKey, signature);
   } catch (error) {
@@ -491,7 +582,7 @@ export function conductOperatorSigned(checkpoint: ConductCheckpointV1, operatorP
  * signs the body digest. A retry of the same body signs it
  * again; an operator that signed two bodies at one position could freeze its own chain there.
  */
-export async function authorizeConductCheckpoint(operator: ConductSigner, checkpoint: ConductCheckpointV1): Promise<string> {
+export async function authorizeConductCheckpoint(operator: ConductSigner, checkpoint: ConductCheckpoint): Promise<string> {
   const { publicKey, claim, sign } = snapshotConductSigner(operator);
   requirePrimeOrderPoint(hexToBytes(publicKey));
   const body = snapshotConductCheckpoint(checkpoint);

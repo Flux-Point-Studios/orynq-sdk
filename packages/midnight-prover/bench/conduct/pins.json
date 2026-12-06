@@ -9,7 +9,7 @@
   "sources": {
     "circuits/conduct/classes.json": "c14ee234de1a08281cd280cadfc99ad88cb751d12ac9c8135a942defe124487f",
     "circuits/conduct/gadgets.compact": "4e3c4857455a0475fe0368de46453172872aba6daf64ab05adeb6f29152dd23f",
-    "circuits/conduct/mutants.json": "f9f8aeab4861e15f3ec41ce77e4a4459de33f0a56dc0e3f1a991f7448725a4bb",
+    "circuits/conduct/mutants.json": "c89fd14f8e3032d144052112fedff992b75b05b97bd58e22025dddb81a4b47d6",
     "circuits/conduct/openings.generated.compact": "194cce237e9e0eac2e3797c089565c5de73c3ee358fd7f3da7e87a2cd770ce1a",
     "circuits/conduct/predicate.compact": "b83ec16fbb500bfa9537c7b6930c44489826c772284f7953a922d1abd7e9b2c0",
     "circuits/conduct/reference/poac_verdict_core.compact": "189fc0ac6f6d36f85591d82e1b470478ee5df6be6a580cd97462673a12b29605",
@@ -19,9 +19,10 @@
     "circuits/conduct/templates/guard-event-v2.json": "010a30aee166dd9a31f53534ef247304d602bfe1089ca6b4d394142ee7c8b9ea",
     "circuits/conduct/verdict_core.compact": "bb063e92994397f84757161f4c36c94a1088945b60f40d97bf163e10b76593d1",
     "onchain/conduct-v1/state.compact": "9fd37c54f28ab038da603c833935cb263fa734019af5536027fb7174cc1c3348",
+    "onchain/conduct-v2/state.compact": "bfd1d343b5bd175db12bb6d14ac71d172e0d11b5694f7ec822d27640de96efbe",
     "bench/conduct/bench.json": "a898b8833efb654da248f3ab81af31a0d2ae58386523ee67c2e124ca8a99a323",
-    "scripts/conduct/bench.mjs": "7fb75ebb98083970db8621f7e900b17f26e0139e8b3e8faffdbeb75f1fe752fc",
-    "scripts/conduct/template.mjs": "145963d778bb90a7657047eec0ee8059deee7e3ded24dd712e23db1337013daf"
+    "scripts/conduct/bench.mjs": "96ca7aebd0a747103584f6580ec342f74c246e21121be681bcb0330f8367be28",
+    "scripts/conduct/template.mjs": "5c5aaab493dd47f9343cbf9d2e5a5fc582d171a36e1a3b600d4d11f7d64ba3de"
   },
   "groups": {
     "pub": {

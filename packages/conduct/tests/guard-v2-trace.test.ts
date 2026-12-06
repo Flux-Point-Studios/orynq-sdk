@@ -90,19 +90,22 @@ describe("one dedicated trace per mandate's v2 guard run, checked before the app
   it("reads every field of a v2 event once, accepted after a recorded predecessor, and records it under that one copy", async () => {
     const { run, sink } = await trace();
     await expect(sink(v2(0n))).resolves.toMatchObject({ kind: "custom" });
-    const gets = new Map<string, number>();
+    // Every way a field can be read is counted: a get, a property descriptor (Object.hasOwn, a spread) and an `in` test.
+    const reads = new Map<string, number>();
+    const count = (trap: string, prefix: string, key: string | symbol) => reads.set(`${trap} ${prefix}${String(key)}`, (reads.get(`${trap} ${prefix}${String(key)}`) ?? 0) + 1);
     const counted = <T extends object>(target: T, prefix: string): T => new Proxy(target, {
-      get: (object, key, receiver) => {
-        gets.set(`${prefix}${String(key)}`, (gets.get(`${prefix}${String(key)}`) ?? 0) + 1);
-        return Reflect.get(object, key, receiver);
-      },
+      get: (object, key, receiver) => (count("get", prefix, key), Reflect.get(object, key, receiver)),
+      getOwnPropertyDescriptor: (object, key) => (count("descriptor", prefix, key), Reflect.getOwnPropertyDescriptor(object, key)),
+      has: (object, key) => (count("has", prefix, key), Reflect.has(object, key)),
     });
     const { action, ...rest } = v2(1n);
     const event = counted({ ...rest, action: counted({ ...action }, "action.") }, "");
     const traced = await sink(event as GuardEvent) as CustomEvent;
     expect(traced.data.seq).toBe("00000000000000000001");
-    expect([...gets.keys()].sort()).toEqual([...Object.keys(rest), "action", ...Object.keys(action).map(key => `action.${key}`)].sort());
-    expect([...gets].filter(([, reads]) => reads !== 1)).toEqual([]);
+    const keys = [...Object.keys(rest), "action", ...Object.keys(action).map(key => `action.${key}`)];
+    // One spread copies each field: one descriptor and one get per field, and nothing else of the caller's objects is read.
+    expect([...reads.keys()].sort()).toEqual(keys.flatMap(key => [`descriptor ${key}`, `get ${key}`]).sort());
+    expect([...reads].filter(([, n]) => n !== 1)).toEqual([]);
     await expect(sink(v2(2n))).resolves.toMatchObject({ kind: "custom" });
     expect(run.events).toHaveLength(3);
   });
@@ -125,6 +128,13 @@ describe("one dedicated trace per mandate's v2 guard run, checked before the app
     const traced = await sink(v2(2n));
     expect(run.events).toHaveLength(3);
     expect(run.events[2]).toBe(traced);
+  });
+
+  it("refuses a guard event after a non-custom event, and leaves the trace unchanged", async () => {
+    const { run, span, sink } = await trace();
+    await addEvent(run, span, { kind: "observation", observation: "a tool ran" });
+    await expect(sink(v2(0n))).rejects.toThrow(REFUSAL);
+    expect(run.events.map(event => event.kind)).toEqual(["observation"]);
   });
 
   it("refuses a guard event after a foreign one, leaves the trace unchanged, and refuses every retry", async () => {

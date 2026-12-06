@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join, relative, resolve } from "node:path";
 import { describe, expect, it } from "vitest";
-import { REPLAY_V1_CLASSES } from "../../scripts/conduct/template.mjs";
+import { mandateCircuitV2Name, REPLAY_V1_CLASSES, REPLAY_V2_MANDATES, REPLAY_V2_STEPS } from "../../scripts/conduct/template.mjs";
 import { unitDir } from "./harness.js";
 
 interface CircuitPin { zkirSha256: string; k: number; rows: number; ops: Record<string, number>; bzkirSha256?: string }
@@ -24,22 +24,23 @@ describe("conduct circuit pins", () => {
   it("pin the SHA-256 of every conduct circuit source", () => {
     const sources = readdirSync(join(pkg, "circuits/conduct"), { recursive: true, encoding: "utf8" })
       .filter(name => /^(?!pins\.json$).*\.(compact|json)$/.test(name)).map(name => `circuits/conduct/${name}`).sort();
-    sources.push("onchain/conduct-v1/state.compact");
+    sources.push("onchain/conduct-v1/state.compact", "onchain/conduct-v2/state.compact");
     expect(Object.keys(pins().sources)).toEqual(sources);
     for (const path of sources) expect(pins().sources[path], path).toBe(sha256(path));
   });
 
-  it("pin exactly the predicate, openings, steps, steps2 and replay units, and one provable circuit per verdict and compiled class", () => {
+  it("pin exactly the predicate, openings, steps, steps2, replay and replay2 units, and one provable circuit per verdict and compiled class", () => {
     const { openings: { events, mandates }, steps, steps2 } = JSON.parse(readFileSync(join(pkg, "circuits/conduct/classes.json"), "utf8"));
-    expect(Object.keys(pins().units)).toEqual(["predicate", "openings", "steps", "steps2", "replay"]);
+    expect(Object.keys(pins().units)).toEqual(["predicate", "openings", "steps", "steps2", "replay", "replay2"]);
     expect(Object.keys(pins().units.predicate!.circuits)).toEqual(["check_verdict"]);
     expect(Object.keys(pins().units.openings!.circuits)).toEqual([...Object.keys(events), ...Object.keys(mandates)].sort());
     expect(Object.keys(pins().units.steps!.circuits)).toEqual(Object.keys(steps).sort());
     expect(Object.keys(pins().units.steps2!.circuits)).toEqual(Object.keys(steps2).sort());
     expect(Object.keys(pins().units.replay!.circuits)).toEqual([...REPLAY_V1_CLASSES].sort());
+    expect(Object.keys(pins().units.replay2!.circuits)).toEqual([...REPLAY_V2_MANDATES.map(mandateCircuitV2Name), ...REPLAY_V2_STEPS].sort());
   });
 
-  it.each(["predicate", "openings", "steps", "steps2", "replay"])("the compiled %s unit under test carries the pinned ZKIR", unit => {
+  it.each(["predicate", "openings", "steps", "steps2", "replay", "replay2"])("the compiled %s unit under test carries the pinned ZKIR", unit => {
     for (const [name, pin] of Object.entries(pins().units[unit]!.circuits)) {
       const ir = relative(pkg, join(unitDir(unit), `zkir/${name}.zkir`));
       expect(existsSync(join(pkg, ir)), "conduct circuits not compiled: run pnpm --filter @fluxpointstudios/orynq-sdk-midnight-prover build:conduct").toBe(true);
@@ -47,11 +48,11 @@ describe("conduct circuit pins", () => {
     }
   });
 
-  it("the compiled replay unit under test carries its pinned binary IR and generated contract code", () => {
-    const { files, circuits } = pins().units.replay!;
+  it.each(["replay", "replay2"])("the compiled %s unit under test carries its pinned binary IR and generated contract code", unit => {
+    const { files, circuits } = pins().units[unit]!;
     expect(Object.keys(files!)).toEqual(["compiler/contract-info.json", "contract/index.js"]);
-    for (const [file, pin] of Object.entries(files!)) expect(sha256(relative(pkg, join(unitDir("replay"), file))), file).toBe(pin);
-    for (const [name, pin] of Object.entries(circuits)) expect(sha256(relative(pkg, join(unitDir("replay"), `zkir/${name}.bzkir`))), name).toBe(pin.bzkirSha256);
+    for (const [file, pin] of Object.entries(files!)) expect(sha256(relative(pkg, join(unitDir(unit), file))), file).toBe(pin);
+    for (const [name, pin] of Object.entries(circuits)) expect(sha256(relative(pkg, join(unitDir(unit), `zkir/${name}.bzkir`))), name).toBe(pin.bzkirSha256);
   });
 
   // compile-conduct writes this only after an unexported recompile yielded identical ZKIR; it refuses otherwise, which
@@ -65,7 +66,7 @@ describe("conduct circuit pins", () => {
     for (const [unit, { circuits }] of Object.entries(pins().units)) {
       for (const [name, pin] of Object.entries(circuits)) {
         const label = `${unit}/${name}`;
-        expect(Object.keys(pin), label).toEqual(["zkirSha256", "k", "rows", "ops", ...(unit === "replay" ? ["bzkirSha256"] : [])]);
+        expect(Object.keys(pin), label).toEqual(["zkirSha256", "k", "rows", "ops", ...(unit === "replay" || unit === "replay2" ? ["bzkirSha256"] : [])]);
         expect(Number.isInteger(pin.k), label).toBe(true);
         expect(Number.isInteger(pin.rows), label).toBe(true);
         expect(Number.isInteger(pin.ops.total), label).toBe(true);
@@ -93,8 +94,9 @@ describe("the bench pins and the sizes the README states", () => {
   });
 
   // The README's tables are written from the pins; a re-pin that moves a size must move its row.
-  it("the README states the pinned k, rows and hash count of every step, v2 step and bench circuit, and the two sizes its comparisons start from", () => {
-    const stated = [...Object.entries(pins().units.steps!.circuits), ...Object.entries(pins().units.steps2!.circuits), ...Object.values(benchPins().groups).flatMap(({ circuits }) => Object.entries(circuits))];
+  it("the README states the pinned k, rows and hash count of every step, v2 step, v2 replay and bench circuit, and the two sizes its comparisons start from", () => {
+    const stated = [...Object.entries(pins().units.steps!.circuits), ...Object.entries(pins().units.steps2!.circuits), ...Object.entries(pins().units.replay2!.circuits),
+      ...Object.values(benchPins().groups).flatMap(({ circuits }) => Object.entries(circuits))];
     expect(stated.length).toBeGreaterThan(30);
     const missing = stated.filter(([name, pin]) => !new RegExp(String.raw`^\| \`${name}\` \| [^|]+ \| ${pin.k} \| ${grouped(pin.rows)} \| ${pin.ops.persistent_hash} \|$`, "m").test(readme)).map(([name]) => name);
     expect(missing).toEqual([]);
