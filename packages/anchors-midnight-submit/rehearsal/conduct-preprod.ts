@@ -1,15 +1,18 @@
 // One PoAC rehearsal on Midnight preprod, through this package's write-ahead journal:
-//   run      issues a synthetic mandate, enforces one guarded synthetic payment through MandateGuard and a process
-//            trace, deploys the conduct replay checkpoint that pins the payment's rolling roots, and sends the
-//            payment's ledger 9 step proof; every transaction is checked against the approved intent and by the
-//            node's own validity check before it leaves, and lands through confirmedSends.
+//   run      issues a synthetic mandate and enforces three guarded synthetic payments through MandateGuard and one
+//            process trace (two approved, the third denied over the cap). The approved intent names the run's
+//            transactions: to height 0, the conduct replay checkpoint pinning the first payment's rolling root is
+//            deployed and its st_pa step proof sent; to height 1, a second checkpoint is then deployed, following the
+//            first from its end on the node, pinning the other two roots, and their st_pa and st_pd4 step proofs sent.
+//            Every transaction is checked against the approved intent and by the node's own validity check before it
+//            leaves, and lands through confirmedSends.
 //   recover  in a fresh process, reopens the journal and returns the same receipts, each authenticated by
 //            verifyFinalizedTransaction under the signed preprod checkpoint policy.
-// The mandate, the action and their timestamps are synthetic: the replay profiles open one-digit timestamps only.
+// The mandate, the payments and their timestamps are synthetic: the replay profiles open one-digit timestamps only.
 //   node --import tsx rehearsal/conduct-preprod.ts run --intent FILE --out DIR
 //   node --import tsx rehearsal/conduct-preprod.ts recover --out DIR --policy FILE
 import { createHash, randomBytes } from "node:crypto";
-import { closeSync, constants, existsSync, linkSync, mkdirSync, openSync, readFileSync, realpathSync, unlinkSync, writeSync } from "node:fs";
+import { existsSync, mkdirSync, realpathSync } from "node:fs";
 import { homedir } from "node:os";
 import { join, resolve } from "node:path";
 import * as L9 from "@midnightntwrk/ledger-v9";
@@ -18,9 +21,12 @@ import {
   type FinalTransaction, type MidnightSource, type SignedKnownAuthors,
 } from "@fluxpointstudios/orynq-sdk-anchors-midnight";
 import { chainView, openJournal, type AnchorKey } from "@fluxpointstudios/orynq-sdk-anchors-midnight/journal";
-import { CONDUCT_CHAIN_GENESIS_ROOT, CONDUCT_GENESIS_CURSOR, encodeMandate, mandateCommitmentHex } from "@fluxpointstudios/orynq-sdk-conduct";
+import {
+  CONDUCT_GENESIS_CURSOR, conductVerifierKeysDigest, encodeMandate, mandateCommitmentHex, type ConductCheckpointV1,
+} from "@fluxpointstudios/orynq-sdk-conduct";
 import { networkEndpoints } from "../src/endpoints.js";
 import { validateOnNode, type NodeValidity } from "../src/broadcast.js";
+import { formatDust } from "../src/preflight.js";
 import { recoverJournalledReceipt } from "../src/receipt-recovery.js";
 import {
   assertKnownRuntime, confirmedSends, declaredFee, finalTransaction, finalizeChecked, ledger9Parameters, type PreparedBytes,
@@ -29,17 +35,16 @@ import { syncWithCheckpoints } from "../src/sync.js";
 import { openWallet, type OperatorWallet } from "../src/wallet.js";
 import { provingService } from "../src/zk.js";
 import {
-  genesisCheckpoint, keyedBuild, loadKeyedReplay, replayCall, replayDeploy, replayDeployState, replayLedger, type KeyedReplay, type StepOpening,
-  type StepWorld,
+  genesisCheckpoint, keyedBuild, loadKeyedReplay, replayCall, replayCursor, replayDeploy, replayDeployState, replayLedger, type KeyedReplay,
+  type ReplayCheckpoint, type StepOpening, type StepWorld,
 } from "@fluxpointstudios/orynq-sdk-midnight-prover/conduct-replay";
-import { guardedPayment, syntheticWorld } from "./conduct-step.js";
+import { followingCheckpoint, guardedPayments, rehearsalCheckpoint, syntheticWorld } from "./conduct-step.js";
+import { bindIntent, PREPROD_GENESIS, readIntent, recordOnce, REHEARSAL_PLANS, runLock, type ApprovedIntent } from "./lock.js";
 
 const NETWORK = "preprod" as const;
-const PREPROD_GENESIS = "df831b09a8baa92badf47762ce5ac439b7e47e3ed3d39600cfdd44fad552361b";
 const LEDGER9_RUNTIME = 2001100;
 const AUTHOR = "conduct-replay-v1";
 const DEPLOY_KIND = 16, STEP_KIND = 17;
-const SPECK_PER_DUST = 10n ** 15n;
 // The runtime's custom code for a contract call whose proof does not verify, as preprod's node gave it for the step's
 // bytes with one proof bit flipped on 2026-12-02 (exact bytes valid at the same block).
 const PROOF_REFUSAL = 115;
@@ -51,45 +56,18 @@ const PATHS = {
   state: join(home, ".local/state/orynq-midnight/poac-preprod"),
   keyed: join(prover, "conduct-keyed/replay"),
 };
+// Each transaction's recovery files in `--out` are named after it, in the order of the approved plan's transactions.
+const FILES = ["deploy", "step", "deploy-h1", "step-h1-pa", "step-h1-pd4"] as const;
+// What each height's replay holds on the node once its steps land: the next guard sequence and the window's spend.
+const COMPLETED = [{ nextSequence: 1n, spent: 4n }, { nextSequence: 3n, spent: 9n }] as const;
 
 const hex = (bytes: Uint8Array) => Buffer.from(bytes).toString("hex");
 const sha256 = (bytes: Uint8Array) => createHash("sha256").update(bytes).digest("hex");
 const log = (event: string, fields: Record<string, unknown>) => console.log(JSON.stringify({ event, ...fields }, (_, v) => (typeof v === "bigint" ? v.toString() : v)));
-const dust = (speck: bigint) => `${speck / SPECK_PER_DUST}.${(speck % SPECK_PER_DUST).toString().padStart(15, "0")}`;
-const parseDust = (text: string) => {
-  const match = /^(\d{1,6})(?:\.(\d{1,15}))?$/.exec(text);
-  if (!match) throw new Error(`invalid DUST amount ${text}`);
-  return BigInt(match[1]!) * SPECK_PER_DUST + BigInt((match[2] ?? "").padEnd(15, "0"));
-};
 
-// Tagged JSON for openings: bytes and bigints survive a restart exactly.
+// Tagged JSON for openings and checkpoints: bytes and bigints survive a restart exactly.
 const encode = (value: unknown) => JSON.stringify(value, (_, v) => (v instanceof Uint8Array ? { $bytes: hex(v) } : typeof v === "bigint" ? { $n: v.toString() } : v));
 const decode = <T>(text: string): T => JSON.parse(text, (_, v) => (v && typeof v === "object" && "$bytes" in v ? new Uint8Array(Buffer.from(v.$bytes, "hex")) : v && typeof v === "object" && "$n" in v ? BigInt(v.$n) : v));
-
-interface Intent {
-  network: "preprod";
-  genesis: string;
-  payer: string;
-  maxFeeDustPerTransaction: string;
-  transactions: ["conduct-replay-v1 deploy", "conduct-replay-v1 st_pa"];
-  // The sha256 of each replay circuit's verifier key the deploy writes on chain.
-  verifierKeys: Record<string, string>;
-  expiresAt: string;
-}
-
-function readIntent(file: string): { intent: Intent; sha256: string } {
-  const text = readFileSync(file, "utf8");
-  const intent = JSON.parse(text) as Intent;
-  const fields = ["network", "genesis", "payer", "maxFeeDustPerTransaction", "transactions", "verifierKeys", "expiresAt"];
-  if (Object.keys(intent).sort().join() !== [...fields].sort().join()) throw new Error("the intent names other fields than the approved ones");
-  if (intent.network !== NETWORK || intent.genesis !== PREPROD_GENESIS) throw new Error("the intent does not target Midnight preprod");
-  if (JSON.stringify(intent.transactions) !== JSON.stringify(["conduct-replay-v1 deploy", "conduct-replay-v1 st_pa"])) throw new Error("the intent names other transactions");
-  if (!(Date.parse(intent.expiresAt) > Date.now())) throw new Error("the intent has expired");
-  parseDust(intent.maxFeeDustPerTransaction);
-  // The approved intent's identity is its content, whatever its whitespace or key order.
-  const canonical = JSON.stringify(Object.fromEntries(Object.entries(intent).sort(([a], [b]) => (a < b ? -1 : 1)).map(([k, v]) => [k, k === "verifierKeys" ? Object.fromEntries(Object.entries(v as Record<string, string>).sort()) : v])));
-  return { intent, sha256: sha256(Buffer.from(canonical)) };
-}
 
 async function assertPreprod(source: MidnightSource) {
   const [chain, genesis] = await Promise.all([source.node.call<string>("system_chain"), source.node.call<string>("chain_getBlockHash", [0])]);
@@ -97,24 +75,37 @@ async function assertPreprod(source: MidnightSource) {
   return { chain, genesis: genesis.slice(2) };
 }
 
-// The synthetic mandate (a fresh id over the replay profile's world) and its one guarded payment, kept in `dir` so a
-// rerun opens exactly the same step.
-async function mandateAndStep(dir: string): Promise<{ world: StepWorld; opening: StepOpening; record: Record<string, unknown> }> {
+interface GuardedRun {
+  readonly world: StepWorld;
+  readonly guardRunId: string;
+  readonly openings: readonly StepOpening[];
+  readonly record: Record<string, unknown>;
+}
+
+// The synthetic mandate (a fresh id over the replay profile's world) and its guarded payments, kept in `dir` so a rerun
+// opens exactly the same steps.
+async function mandateAndSteps(dir: string): Promise<GuardedRun> {
   const file = join(dir, "conduct-step.json");
-  if (existsSync(file)) return decode(readPrivateFile(file));
+  if (existsSync(file)) {
+    const kept = decode<Partial<GuardedRun>>(readPrivateFile(file));
+    if (!Array.isArray(kept.openings) || kept.openings.length !== 3) throw new Error(`${file} was written by an earlier rehearsal; use a new --out`);
+    return kept as GuardedRun;
+  }
   const world = syntheticWorld(new Uint8Array(randomBytes(16)));
   const { mandate } = world;
-  const { action, decision, guardEvent, rollBefore, rollAfter, opening } = await guardedPayment(world);
+  const { guardRunId, payments } = await guardedPayments(world);
   const cbor = encodeMandate(mandate);
   const record = {
     mandate: { mandateId: hex(mandate.mandateId), commitment: mandateCommitmentHex(mandate), cborSha256: sha256(cbor), cborHex: hex(cbor), principalDid: mandate.principalDid, agentDid: mandate.agentDid, spendCap: mandate.spendCap, validityWindow: mandate.validityWindow },
-    action, decision, verdict: Number(opening.statement.verdict),
-    guardEvent: { seq: guardEvent.seq, actionDigest: guardEvent.actionDigest, mandateCommitment: guardEvent.mandateCommitment },
-    trace: { rollBefore, rollAfter },
-    circuit: opening.circuit,
+    guardRunId,
+    payments: payments.map(({ action, decision, guardEvent, rollBefore, rollAfter, opening }) => ({
+      action, decision, verdict: Number(opening.statement.verdict), circuit: opening.circuit,
+      guardEvent: { seq: guardEvent.seq, actionDigest: guardEvent.actionDigest, mandateCommitment: guardEvent.mandateCommitment }, trace: { rollBefore, rollAfter },
+    })),
   };
-  writePrivateFile(file, encode({ world, opening, record }));
-  return { world, opening, record };
+  const run: GuardedRun = { world, guardRunId, openings: payments.map(payment => payment.opening), record };
+  writePrivateFile(file, encode(run));
+  return run;
 }
 
 const keyOf = (kind: number, registry: string, commitment: string, attribute: string): AnchorKey => ({ network: NETWORK, registry, author: AUTHOR, kind, commitment, attribute });
@@ -159,64 +150,32 @@ async function nodeChecks(source: MidnightSource, final: FinalTransaction, bytes
   return { exact, alteredProof };
 }
 
-// One run at a time: an exclusive lock file in the state directory, naming the process that holds it, released at exit.
-// A lock whose process is gone is taken over.
-function runLock(): () => void {
-  const file = join(PATHS.state, "run.lock");
-  for (let attempt = 0; attempt < 2; attempt++) {
-    try {
-      const fd = openSync(file, constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL, 0o600);
-      writeSync(fd, String(process.pid));
-      closeSync(fd);
-      return () => unlinkSync(file);
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
-      const holder = Number(readFileSync(file, "utf8"));
-      let alive = true;
-      try { process.kill(holder, 0); } catch { alive = false; }
-      if (alive && Number.isSafeInteger(holder) && holder > 0) throw new Error(`another rehearsal run (pid ${holder}) holds ${file}`);
-      unlinkSync(file);
-    }
-  }
-  throw new Error(`${file} could not be taken`);
-}
-
-// Records, once, that intent `sha` covers `binding`: written whole to a file of its own, then linked into place, so a
-// crash never leaves a partial record.
-function bindIntent(file: string, binding: string): void {
-  if (existsSync(file)) {
-    if (readPrivateFile(file) !== binding) throw new Error(`the approved intent already covers another mandate (${file}); a new rehearsal needs a new approved intent`);
-    return;
-  }
-  const next = `${file}.${process.pid}.next`;
-  writePrivateFile(next, binding);
-  try { linkSync(next, file); } finally { unlinkSync(next); }
-  if (readPrivateFile(file) !== binding) throw new Error(`the approved intent already covers another mandate (${file}); a new rehearsal needs a new approved intent`);
-}
-
 async function run(intentFile: string, given: string) {
-  const { intent, sha256: intentSha256 } = readIntent(intentFile);
-  const cap = parseDust(intent.maxFeeDustPerTransaction);
+  const approved = readIntent(intentFile);
   mkdirSync(given, { recursive: true, mode: 0o700 });
   const out = realpathSync(given);
   mkdirSync(PATHS.state, { recursive: true, mode: 0o700 });
-  const unlock = runLock();
-  try { await runLocked(intent, intentSha256, cap, out); } finally { unlock(); }
+  const unlock = runLock(PATHS.state);
+  try { await runLocked(approved, out); } finally { unlock(); }
 }
 
-async function runLocked(intent: Intent, intentSha256: string, cap: bigint, out: string) {
+async function runLocked(approved: ApprovedIntent, out: string) {
+  const { intent, identity, cap, expiresAt, height } = approved;
+  const plan = REHEARSAL_PLANS[height]!;
   const endpoints = networkEndpoints(NETWORK, { oneamSessionFile: PATHS.session });
   const source = midnightSource(endpoints);
-  log("chain", { ...(await assertPreprod(source)), runtime: await assertKnownRuntime(source, NETWORK, [LEDGER9_RUNTIME]), intentSha256 });
+  log("chain", { ...(await assertPreprod(source)), runtime: await assertKnownRuntime(source, NETWORK, [LEDGER9_RUNTIME]), intentIdentity: identity, height });
   const replay: KeyedReplay = await loadKeyedReplay(PATHS.keyed);
+  const build = keyedBuild(replay);
   const verifierKeys = Object.fromEntries([...replay.keys].map(([name, key]) => [name, sha256(key.verifierKey)]));
-  log("replay-build", { verifierKeys });
+  const verifierKeysDigest = conductVerifierKeysDigest(build.verifierKeys);
+  log("replay-build", { verifierKeys, verifierKeysDigest });
   if (JSON.stringify(Object.entries(verifierKeys).sort()) !== JSON.stringify(Object.entries(intent.verifierKeys).sort())) throw new Error("the keyed replay build's verifier keys are not the approved ones");
-  const { opening, record } = await mandateAndStep(out);
-  log("mandate-and-guarded-action", record);
-  // One approved intent covers one mandate's deploy and step: a second output directory, and so a second mandate,
-  // under the same intent is refused.
-  bindIntent(join(PATHS.state, `intent-${intentSha256}.json`), JSON.stringify({ out, mandateId: (record.mandate as { mandateId: string }).mandateId }));
+  const { guardRunId, openings, record } = await mandateAndSteps(out);
+  log("mandate-and-guarded-actions", record);
+  // One approved intent covers one mandate's transactions: a second output directory, and so a second mandate, under
+  // the same intent is refused.
+  bindIntent(join(PATHS.state, `intent-${identity}.json`), JSON.stringify({ out, mandateId: (record.mandate as { mandateId: string }).mandateId }));
 
   const journalPath = join(PATHS.state, "conduct-journal.sqlite");
   const wallet: OperatorWallet = await openWallet({ network: NETWORK, mnemonicFile: join(home, ".secrets/orynq-midnight-preprod/wallet-a.mnemonic"), endpoints, source, zkDir: PATHS.zk, stateFile: join(PATHS.state, "walletA-projections.state.json"), journals: [journalPath], dustSync: "projections" });
@@ -227,20 +186,21 @@ async function runLocked(intent: Intent, intentSha256: string, cap: bigint, out:
     log("balances", { ...(await wallet.balances()) });
     const chain = chainView(source, NETWORK);
     const runtimeNow = () => assertKnownRuntime(source, NETWORK, [LEDGER9_RUNTIME]);
+    const parametersNow = async () => ledger9Parameters(source, NETWORK, await runtimeNow());
     const journalling = { journal, chain, wallet, network: NETWORK, runtime: runtimeNow, pollMillis: 6_000, settleTimeoutMillis: 30 * 60_000 };
     const prove = provingService(PATHS.zk, replay.keys);
-    const atoms = opening.statement.atoms as Uint8Array, target = opening.statement.rollAfter as Uint8Array;
-    if (Buffer.from(opening.statement.prevRollHex as Uint8Array).toString() !== CONDUCT_GENESIS_CURSOR.traceRoot) throw new Error("the guarded payment does not open from the process-trace genesis root");
+    const atoms = openings[0]!.statement.atoms as Uint8Array;
+    const roots = openings.map(opening => opening.statement.rollAfter as Uint8Array);
+    if (Buffer.from(openings[0]!.statement.prevRollHex as Uint8Array).toString() !== CONDUCT_GENESIS_CURSOR.traceRoot) throw new Error("the first guarded payment does not open from the process-trace genesis root");
     const mandateCommitment = String(record.mandate && (record.mandate as { commitment: string }).commitment);
 
     // What a human confirms of the bytes before they leave, new or resumed from the journal, held against the approved
     // intent: its payer, fee cap and expiry, and Midnight preprod.
-    const expiresAt = Date.parse(intent.expiresAt);
     const confirm = async (what: string, prepared: PreparedBytes, extra: Record<string, unknown>) => {
-      const summary = { what, network: NETWORK, genesis: PREPROD_GENESIS, payer: prepared.payer, txHash: prepared.txHash, ttl: prepared.ttl.toISOString(), feeDust: dust(prepared.declaredFee), capDust: intent.maxFeeDustPerTransaction, ...(prepared.journal ? { journal: prepared.journal } : {}), ...extra };
+      const summary = { what, network: NETWORK, genesis: PREPROD_GENESIS, payer: prepared.payer, txHash: prepared.txHash, ttl: prepared.ttl.toISOString(), feeDust: formatDust(prepared.declaredFee), capDust: intent.maxFeeDustPerTransaction, ...(prepared.journal ? { journal: prepared.journal } : {}), ...extra };
       log("intent-check", summary);
       if (prepared.payer !== intent.payer) throw new Error("the bytes are paid by another wallet than the approved payer");
-      if (prepared.declaredFee > cap) throw new Error(`the fee ${dust(prepared.declaredFee)} DUST exceeds the approved cap ${intent.maxFeeDustPerTransaction}`);
+      if (prepared.declaredFee > cap) throw new Error(`the fee ${formatDust(prepared.declaredFee)} DUST exceeds the approved cap ${intent.maxFeeDustPerTransaction}`);
       if (Date.now() >= expiresAt || prepared.ttl.getTime() > expiresAt) throw new Error("the approved intent expires before these bytes could land");
       await assertPreprod(source);
     };
@@ -250,10 +210,11 @@ async function runLocked(intent: Intent, intentSha256: string, cap: bigint, out:
       network: NETWORK, txHash: held.txHash, bytes: held.bytes, ttl: held.ttl, declaredFee: declaredFee(finalTransaction(held.bytes)),
       ...(held.payer ? { payer: held.payer } : {}), journal: { state: held.state, broadcasts: held.broadcasts, expired: held.expired },
     });
-    // Recovery files a run writes for bytes it is about to send; ones left from bytes the journal never held are refused
-    // before new bytes are prepared, so no fee is paid for bytes that cannot be recorded.
-    const refuseStale = (...files: string[]) => {
-      const left = files.filter(file => existsSync(join(out, file)));
+    // Recovery files a run writes for bytes it is about to send; ones left, by the transaction at `index` or a later
+    // one, from bytes the journal never held are refused before new bytes are prepared, so no fee is paid for bytes
+    // that cannot be recorded.
+    const refuseStale = (index: number) => {
+      const left = FILES.slice(index).flatMap(name => [`${name}.tx`, `${name}-intent.json`]).filter(file => existsSync(join(out, file)));
       if (left.length) throw new Error(`${left.join(", ")} in ${out} name bytes the journal does not hold; move them aside, then rerun`);
     };
     // Bytes that fail a check before they leave are never sent, and their DUST is freed.
@@ -264,78 +225,115 @@ async function runLocked(intent: Intent, intentSha256: string, cap: bigint, out:
       const { final, bytes } = await finalizeChecked(wallet, prove, tx, ttl, check, parameters);
       return { final, prepared: { network: NETWORK, txHash: final.transactionHash(), bytes, ttl, declaredFee: declaredFee(final), payer: wallet.addresses.unshielded } };
     };
+    const recordFiles = (name: string, key: AnchorKey, bytes: Uint8Array) => {
+      writePrivateFile(join(out, `${name}.tx`), hex(bytes));
+      writePrivateFile(join(out, `${name}-intent.json`), JSON.stringify({ key, transactionFile: join(out, `${name}.tx`) }));
+    };
 
-    // The deploy: its address is fixed when its bytes are first prepared, and kept beside the journal.
-    const deployFile = join(out, "deploy.json");
-    let deployment = existsSync(deployFile) ? (JSON.parse(readPrivateFile(deployFile)) as { address: string; stateHex: string }) : null;
-    const deployKey = (address: string) => keyOf(DEPLOY_KIND, address, mandateCommitment, hex(target));
-    const specVersion = await runtimeNow();
-    const parameters = await ledger9Parameters(source, NETWORK, specVersion);
-    let deployed: { txHash: string; height: number; blockHash: string };
-    if (deployment) {
-      const sends = confirmedSends(journalling, deployKey(deployment.address), "conduct deploy", "a conduct replay deploy");
+    // The plan's transaction at `index` deploys `checkpoint`: its address is fixed when its bytes are first prepared,
+    // and kept beside the journal with the state it deploys, which a resumed run must derive again exactly.
+    const deployCheckpoint = async (index: number, checkpoint: ReplayCheckpoint): Promise<string> => {
+      const name = FILES[index]!, what = plan[index]!;
+      const deployFile = join(out, `${name}.json`);
+      const state = replayDeployState(9, build, checkpoint);
+      const deployKey = (address: string) => keyOf(DEPLOY_KIND, address, mandateCommitment, hex(checkpoint.targets.at(-1)!));
+      const sends = (address: string) => confirmedSends(journalling, deployKey(address), "conduct deploy", "a conduct replay deploy");
+      let landed;
+      let address: string;
+      if (existsSync(deployFile)) {
+        const deployment = JSON.parse(readPrivateFile(deployFile)) as { address: string; stateHex: string };
+        if (deployment.stateHex !== hex(state.serialize())) throw new Error(`${deployFile} names a deploy of another state than this checkpoint's`);
+        address = deployment.address;
+        const held = await sends(address).held();
+        if (!held) throw new Error(`${deployFile} names a deploy the journal does not hold live; move ${name}.json, ${name}.tx and ${name}-intent.json aside to prepare a new one`);
+        const prepared = resumed(held);
+        await confirm(`${what} (resumed)`, prepared, { address });
+        landed = await sends(address).submit(prepared);
+      } else {
+        refuseStale(index);
+        const ttl = ttlNow();
+        const { tx, deploy } = replayDeploy(NETWORK, state, ttl);
+        address = String(deploy.address);
+        const { prepared, final } = await prepare(tx, ttl, bytes => assertExact(bytes, { deploy: state, address }), await parametersNow());
+        await released(final, async () => {
+          const pinned = { mandateAtoms: sha256(checkpoint.atoms), height: checkpoint.height, predecessor: checkpoint.predecessor, start: checkpoint.start, targets: checkpoint.targets.map(hex) };
+          await confirm(what, prepared, { address, checkpoint: pinned, verifierKeys });
+          log("node-validity", { what, ...(await nodeChecks(source, final, prepared.bytes)) });
+          writePrivateFile(deployFile, JSON.stringify({ address, stateHex: hex(state.serialize()) }));
+          recordFiles(name, deployKey(address), prepared.bytes);
+        });
+        landed = await sends(address).submit(prepared);
+      }
+      log("deployed", { what, address, txHash: landed.txHash, height: landed.height, blockHash: landed.blockHash });
+      return address;
+    };
+
+    // The plan's transaction at `index` calls `opening`'s step circuit at `address`: its proof is real (k=17), and the
+    // node checks it before the bytes leave.
+    const sendStep = async (index: number, address: string, opening: StepOpening) => {
+      const name = FILES[index]!, what = plan[index]!;
+      const target = opening.statement.rollAfter as Uint8Array;
+      const stepKey = keyOf(STEP_KIND, address, hex(target), mandateCommitment);
+      const sends = confirmedSends(journalling, stepKey, "conduct step", "this conduct step");
       const held = await sends.held();
-      if (!held) throw new Error(`${deployFile} names a deploy the journal does not hold live; move deploy.json, deploy.tx and deploy-intent.json aside to prepare a new one`);
-      const prepared = resumed(held);
-      await confirm("conduct-replay-v1 deploy (resumed)", prepared, { address: deployment.address });
-      const landed = await sends.submit(prepared);
-      deployed = { txHash: landed.txHash, height: landed.height, blockHash: landed.blockHash };
-    } else {
-      refuseStale("deploy.tx", "deploy-intent.json", "step.tx", "step-intent.json");
-      const state = replayDeployState(9, keyedBuild(replay), genesisCheckpoint(atoms, [target]));
-      const ttl = ttlNow();
-      const { tx, deploy } = replayDeploy(NETWORK, state, ttl);
-      const address = String(deploy.address);
-      const { prepared, final } = await prepare(tx, ttl, bytes => assertExact(bytes, { deploy: state, address }), parameters);
-      deployment = { address, stateHex: hex(state.serialize()) };
-      await released(final, async () => {
-        await confirm("conduct-replay-v1 deploy", prepared, { address, checkpoint: { mandateAtoms: sha256(atoms), height: 0, predecessor: CONDUCT_CHAIN_GENESIS_ROOT, start: CONDUCT_GENESIS_CURSOR.traceRoot, target: hex(target), count: 1 }, verifierKeys });
-        log("node-validity", { what: "deploy", ...(await nodeChecks(source, final, prepared.bytes)) });
-        writePrivateFile(deployFile, JSON.stringify(deployment));
-        writePrivateFile(join(out, "deploy.tx"), hex(prepared.bytes));
-        writePrivateFile(join(out, "deploy-intent.json"), JSON.stringify({ key: deployKey(address), transactionFile: join(out, "deploy.tx") }));
-      });
-      const landed = await confirmedSends(journalling, deployKey(address), "conduct deploy", "a conduct replay deploy").submit(prepared);
-      deployed = { txHash: landed.txHash, height: landed.height, blockHash: landed.blockHash };
-    }
-    log("deployed", { address: deployment.address, ...deployed });
+      if (held) {
+        const prepared = resumed(held);
+        await confirm(`${what} (resumed)`, prepared, { address });
+        await sends.submit(prepared);
+      } else {
+        refuseStale(index);
+        const ttl = ttlNow();
+        const parameters = await parametersNow();
+        const { tx } = replayCall(replay, NETWORK, address, await replayOnNode(address), opening, parameters, ttl);
+        const started = Date.now();
+        const { prepared, final } = await prepare(tx, ttl, bytes => assertExact(bytes, { call: opening.circuit, address }), parameters);
+        log("proved", { what, seconds: Math.round((Date.now() - started) / 1000), bytes: prepared.bytes.length });
+        await released(final, async () => {
+          await confirm(what, prepared, { address, statement: { rollAfter: hex(target), mandateCommitment, verdict: opening.statement.verdict } });
+          log("node-validity", { what, ...(await nodeChecks(source, final, prepared.bytes)) });
+          recordFiles(name, stepKey, prepared.bytes);
+        });
+        await sends.submit(prepared);
+      }
+      const landed = await sends.held();
+      if (!landed || landed.state !== "landed") throw new Error(`${what} did not land`);
+      log("stepped", { what, txHash: landed.txHash, height: landed.height, blockHash: landed.blockHash, broadcasts: landed.broadcasts, transactionSha256: sha256(landed.bytes) });
+    };
 
-    // The guarded payment's step: its proof is real (k=17), and the node checks it before the bytes leave.
-    const stepKey = keyOf(STEP_KIND, deployment.address, hex(target), mandateCommitment);
-    const stepSends = confirmedSends(journalling, stepKey, "conduct step", "this conduct step");
-    let stepped = await stepSends.held();
-    let stepBytes: Uint8Array;
-    if (stepped) {
-      stepBytes = stepped.bytes;
-      const prepared = resumed(stepped);
-      await confirm(`conduct-replay-v1 ${opening.circuit} (resumed)`, prepared, { address: deployment.address });
-      await stepSends.submit(prepared);
-    } else {
-      refuseStale("step.tx", "step-intent.json");
-      const raw = await contractStateOnNode(source, deployment.address);
-      if (!raw) throw new Error(`the node holds no contract at ${deployment.address}`);
-      const before = L9.ContractState.deserialize(Buffer.from(raw.replace(/^0x/, ""), "hex"));
-      const ttl = ttlNow();
-      const stepParameters = await ledger9Parameters(source, NETWORK, await runtimeNow());
-      const { tx } = replayCall(replay, NETWORK, deployment.address, before, opening, stepParameters, ttl);
-      const started = Date.now();
-      const { prepared, final } = await prepare(tx, ttl, bytes => assertExact(bytes, { call: opening.circuit, address: deployment!.address }), stepParameters);
-      log("proved", { circuit: opening.circuit, seconds: Math.round((Date.now() - started) / 1000), bytes: prepared.bytes.length });
-      await released(final, async () => {
-        await confirm(`conduct-replay-v1 ${opening.circuit}`, prepared, { address: deployment!.address, statement: { rollAfter: hex(target), mandateCommitment } });
-        log("node-validity", { what: opening.circuit, ...(await nodeChecks(source, final, prepared.bytes)) });
-        writePrivateFile(join(out, "step.tx"), hex(prepared.bytes));
-        writePrivateFile(join(out, "step-intent.json"), JSON.stringify({ key: stepKey, transactionFile: join(out, "step.tx") }));
+    const replayOnNode = async (address: string) => {
+      const raw = await contractStateOnNode(source, address);
+      if (!raw) throw new Error(`the node holds no contract at ${address}`);
+      return L9.ContractState.deserialize(Buffer.from(raw.replace(/^0x/, ""), "hex"));
+    };
+    // The checkpoint the replay at `address` completes on the node, held to what its height's steps leave, and recorded
+    // once in `--out` as checkpoint-h<height>.json.
+    const completed = async (address: string, checkpoint: ReplayCheckpoint): Promise<ConductCheckpointV1> => {
+      const held = replayLedger(replay, await replayOnNode(address));
+      const expected = COMPLETED[Number(checkpoint.height)]!;
+      if (held.nextSequence !== expected.nextSequence || hex(held.latestRoot as Uint8Array) !== hex(checkpoint.targets.at(-1)!) || held.spent !== expected.spent || held.complete !== true) {
+        throw new Error(`the replay's state on the node is not the height ${checkpoint.height} checkpoint its steps close`);
+      }
+      const body = rehearsalCheckpoint({
+        contractAddress: address, guardRunId, mandateCommitment, height: checkpoint.height, predecessorRoot: checkpoint.predecessor, start: checkpoint.start,
+        end: replayCursor(held), verifierKeysDigest,
       });
-      stepBytes = prepared.bytes;
-      await stepSends.submit(prepared);
+      const file = join(out, `checkpoint-h${checkpoint.height}.json`);
+      if (!recordOnce(file, encode(body))) throw new Error(`${file} holds another checkpoint than the one on the node`);
+      log("checkpoint", { file, ...body });
+      return body;
+    };
+
+    const first = genesisCheckpoint(atoms, [roots[0]!]);
+    const firstAddress = await deployCheckpoint(0, first);
+    await sendStep(1, firstAddress, openings[0]!);
+    const c0 = await completed(firstAddress, first);
+    if (height === 1) {
+      const second = followingCheckpoint(atoms, c0, roots.slice(1));
+      const secondAddress = await deployCheckpoint(2, second);
+      await sendStep(3, secondAddress, openings[1]!);
+      await sendStep(4, secondAddress, openings[2]!);
+      await completed(secondAddress, second);
     }
-    stepped = await stepSends.held();
-    if (!stepped || stepped.state !== "landed") throw new Error("the conduct step did not land");
-    const raw = await contractStateOnNode(source, deployment.address);
-    const after = replayLedger(replay, L9.ContractState.deserialize(Buffer.from(raw!.replace(/^0x/, ""), "hex")));
-    if (after.nextSequence !== 1n || hex(after.latestRoot as Uint8Array) !== hex(target) || after.spent !== 4n || after.complete !== true) throw new Error("the replay's state on the node is not the checkpoint the step closes");
-    log("stepped", { txHash: stepped.txHash, height: stepped.height, blockHash: stepped.blockHash, broadcasts: stepped.broadcasts, transactionSha256: sha256(stepBytes), replayState: { nextSequence: after.nextSequence, latestRoot: hex(after.latestRoot as Uint8Array), spent: after.spent, complete: after.complete } });
     log("balances", { ...(await wallet.balances()) });
   } finally {
     journal.close();
@@ -352,7 +350,8 @@ async function recover(out: string, policyFile: string) {
   log("chain", await assertPreprod(source));
   const journal = openJournal(join(PATHS.state, "conduct-journal.sqlite"));
   try {
-    for (const name of ["deploy", "step"]) {
+    const names = FILES.slice(0, REHEARSAL_PLANS[existsSync(join(out, `${FILES[2]}-intent.json`)) ? 1 : 0].length);
+    for (const name of names) {
       const { key, transactionFile } = JSON.parse(readPrivateFile(join(out, `${name}-intent.json`))) as { key: AnchorKey; transactionFile: string };
       const expectedBytes = new Uint8Array(Buffer.from(readPrivateFile(transactionFile), "hex"));
       const receipt = await recoverJournalledReceipt({ journal, chain: chainView(source, NETWORK), key, expectedBytes, verify: txHash => verifyFinalizedTransaction(txHash, { source, checkpoints }) });
