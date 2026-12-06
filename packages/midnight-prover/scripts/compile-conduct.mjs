@@ -77,8 +77,11 @@ if (!bench) {
 const unitOf = ({ file, unit }) => (unit === undefined ? Object.keys(UNIT_SOURCES).find(name => UNIT_SOURCES[name].includes(file)) : UNIT_SOURCES[unit]?.includes(file) ? unit : undefined);
 const mutants = JSON.parse(await readFile(join(circuits, "mutants.json"), "utf8"));
 const mutantIds = new Set();
-for (const { id, file, find, unit, zkir: marked } of mutants) {
+for (const { id, file, find, unit, zkir: marked, zkirCircuits } of mutants) {
   if (marked !== undefined && marked !== true) throw new Error(`mutant ${id} may only set "zkir" to true`);
+  if (zkirCircuits !== undefined && (marked !== true || !Array.isArray(zkirCircuits) || zkirCircuits.length === 0 || !zkirCircuits.every(name => /^[a-z0-9_]+$/.test(name)))) {
+    throw new Error(`mutant ${id} may name "zkirCircuits" only beside "zkir", as a list of circuit names`);
+  }
   if (!/^[a-z0-9_]+$/.test(id)) throw new Error(`mutant id ${JSON.stringify(id)} must be lowercase letters, digits and underscores`);
   if (mutantIds.has(id)) throw new Error(`mutant id ${id} is repeated`);
   mutantIds.add(id);
@@ -174,10 +177,13 @@ function opsOf(ir) {
   return { total: ir.instructions.length, persistent_hash: 0, ...Object.fromEntries(Object.entries(counts).sort(([a], [b]) => (a < b ? -1 : 1))) };
 }
 
-// zkir writes the .bzkir beside its input, so it only ever runs on a scratch copy.
-async function mockCompile(out) {
+// zkir writes the .bzkir beside its input, so it only ever runs on a scratch copy. `only` names the circuits to
+// mock-compile where not every one is needed; each must exist.
+async function mockCompile(out, only) {
   const dir = join(out, "zkir");
-  const files = await zkirFiles(out);
+  const all = await zkirFiles(out);
+  for (const name of only ?? []) if (!all.includes(`${name}.zkir`)) throw new Error(`${out} has no circuit ${name} to mock-compile`);
+  const files = only === undefined ? all : all.filter(file => only.includes(file.slice(0, -".zkir".length)));
   const pins = await settled(files.map(async file => {
     const name = file.slice(0, -".zkir".length);
     const ir = await readFile(join(dir, file));
@@ -245,12 +251,13 @@ const build = {
     await rm(join(managed, "mutants"), { recursive: true, force: true });
     // A mutant keeps its edited sources in source/, which its source map names and the structure audit reads. The
     // predicate mutants are checked at ZKIR, and so is a mutant that sets "zkir": the others are judged by their
-    // generated JS, and the openings mutants also by the private inputs of their compactc ZKIR.
+    // generated JS, and the openings mutants also by the private inputs of their compactc ZKIR. A mutant that names
+    // "zkirCircuits" is checked at ZKIR in those circuits alone.
     await settled(mutants.map(async mutant => {
       const out = join(managed, "mutants", mutant.id);
       const unit = unitOf(mutant);
       await compileEdited(unit, mutant.file, text => text.replace(mutant.find, () => mutant.replace), join(out, "source"), out);
-      if (unit === "predicate" || mutant.zkir === true) await mockCompile(out);
+      if (unit === "predicate" || mutant.zkir === true) await mockCompile(out, mutant.zkirCircuits);
     }));
   },
   async reference() {

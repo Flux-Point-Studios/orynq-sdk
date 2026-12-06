@@ -94,8 +94,9 @@ describe("the bench pins and the sizes the README states", () => {
   });
 
   // The README's tables are written from the pins; a re-pin that moves a size must move its row.
-  it("the README states the pinned k, rows and hash count of every step, v2 step and bench circuit, and the two sizes its comparisons start from", () => {
-    const stated = [...Object.entries(pins().units.steps!.circuits), ...Object.entries(pins().units.steps2!.circuits), ...Object.values(benchPins().groups).flatMap(({ circuits }) => Object.entries(circuits))];
+  it("the README states the pinned k, rows and hash count of every step, v2 step, v2 replay and bench circuit, and the two sizes its comparisons start from", () => {
+    const stated = [...Object.entries(pins().units.steps!.circuits), ...Object.entries(pins().units.steps2!.circuits), ...Object.entries(pins().units.replay2!.circuits),
+      ...Object.values(benchPins().groups).flatMap(({ circuits }) => Object.entries(circuits))];
     expect(stated.length).toBeGreaterThan(30);
     const missing = stated.filter(([name, pin]) => !new RegExp(String.raw`^\| \`${name}\` \| [^|]+ \| ${pin.k} \| ${grouped(pin.rows)} \| ${pin.ops.persistent_hash} \|$`, "m").test(readme)).map(([name]) => name);
     expect(missing).toEqual([]);

@@ -261,6 +261,8 @@ async function step2Input(id) {
 // class's synthetic event, its guard clock its own bound.
 async function replay2Input(id) {
   const full = await import(pathToFileURL(join(pkg, "conduct-managed/replay2/contract/index.js")).href);
+  // The whole unit declares every class's witnesses; a run serves only the ones given and refuses a read of any other.
+  const served = witnesses => new Proxy(witnessFunctions(witnesses), { get: (own, name) => own[name] ?? (() => { throw new Error(`witness ${String(name)} is not served`); }) });
   const isStep = Object.hasOwn(CLASSES.steps2, id);
   const verdict = isStep ? stepVerdict(CLASSES.steps2[id].kind) : 0;
   const { conduct, mandate, lists } = await stepWorld(verdict === 6);
@@ -277,13 +279,16 @@ async function replay2Input(id) {
     traceRoot: Uint8Array.from(Buffer.from(Buffer.from(statement?.prevRollHex ?? new Uint8Array(64).fill(48)).toString("latin1"), "hex")),
     nextGuardSequence: statement?.dataSeq ?? 0n, nextTraceSequence: 0n, state: statement?.stateIn ?? new Uint8Array(32),
   };
+  // The replay's ledger as its constructor (and, before a step, the mandate opening) leaves it, with no operation: the
+  // run sets the measured circuit's alone.
   const initial = coinKey => {
-    const constructed = new full.Contract(witnessFunctions({})).initialState(runtime.createConstructorContext(undefined, coinKey), opened.statement.commitment, 1n,
-      new Uint8Array(32).fill(0xee), start, targetChainV2([target]).head);
-    if (!isStep) return constructed.currentContractState;
-    const state = constructed.currentContractState;
-    const context = runtime.createCircuitContext(runtime.dummyContractAddress(), coinKey, state, undefined);
-    const run = new full.Contract(witnessFunctions(openWitnesses)).circuits[mandateCircuitV2Name(mandateClassId)](context, opened.statement);
+    const constructed = new full.Contract(served({})).initialState(runtime.createConstructorContext(undefined, coinKey), opened.statement.commitment, 1n,
+      new Uint8Array(32).fill(0xee), start, targetChainV2([target]).head).currentContractState;
+    const state = new runtime.ContractState();
+    state.data = constructed.data;
+    if (!isStep) return state;
+    const context = runtime.createCircuitContext(runtime.dummyContractAddress(), coinKey, constructed, undefined);
+    const run = new full.Contract(served(openWitnesses)).circuits[mandateCircuitV2Name(mandateClassId)](context, opened.statement);
     state.data = run.context.currentQueryContext.state;
     return state;
   };
@@ -429,10 +434,13 @@ async function measure(selection) {
   let evidence;
   for (let rep = 0; rep < reps; rep++) {
     const run = new module.Contract(witnessFunctions(input.witnesses));
-    const context = runtime.createCircuitContext(deploy.address, coinKey, initialState, undefined);
+    // One block time for the run and the partition, which re-runs the transcript's queries (a block-time comparison among them).
+    const context = runtime.createCircuitContext(deploy.address, coinKey, initialState, undefined, undefined, undefined, Number(seconds));
+    const query = new ledger.QueryContext(template.data, deploy.address);
+    query.block = { ...query.block, secondsSinceEpoch: seconds };
     const data = run.circuits[id](context, ...input.args).proofData;
     const call = new ledger.PrePartitionContractCall(deploy.address, id, template.operation(id),
-      new ledger.PreTranscript(new ledger.QueryContext(template.data, deploy.address), data.publicTranscript),
+      new ledger.PreTranscript(query, data.publicTranscript),
       data.privateTranscriptOutputs, data.input, data.output, ledger.communicationCommitmentRandomness(), id);
     const transaction = ledger.Transaction.fromParts("undeployed").addCalls({ tag: "first" }, [call], ledger.LedgerParameters.initialParameters(), ttl);
     const started = process.hrtime.bigint();

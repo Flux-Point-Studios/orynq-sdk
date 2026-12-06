@@ -164,6 +164,26 @@ describe("compile-conduct refusals", () => {
     expect(result.stderr).toContain("mutant misplaced must edit one of");
   });
 
+  it.each([
+    ["without \"zkir\"", { id: "named", file: "verdict_core.compact", find: "if (egress_mode == 0) { return 6; }", replace: "if (egress_mode == 1) { return 6; }", zkirCircuits: ["check_verdict"] }],
+    ["as no list", { id: "named", file: "verdict_core.compact", find: "if (egress_mode == 0) { return 6; }", replace: "if (egress_mode == 1) { return 6; }", zkir: true, zkirCircuits: "check_verdict" }],
+    ["as an empty list", { id: "named", file: "verdict_core.compact", find: "if (egress_mode == 0) { return 6; }", replace: "if (egress_mode == 1) { return 6; }", zkir: true, zkirCircuits: [] }],
+  ])("rejects a mutant that names its ZKIR circuits %s", (_label, mutant) => {
+    const root = packageCopy();
+    writeFileSync(join(root, "circuits/conduct/mutants.json"), JSON.stringify([mutant]));
+    const result = compile(root, ["--check"]);
+    expect(result.status).not.toBe(0);
+    expect(result.stderr).toContain("mutant named may name \"zkirCircuits\" only beside \"zkir\", as a list of circuit names");
+  });
+
+  // A replay2 mutant's ZKIR kills run one circuit each, so it is mock-compiled in the circuits it names alone.
+  it("mock-compiles a mutant that names its ZKIR circuits in those circuits alone", () => {
+    const bzkir = (id: string) => readdirSync(join(pkg, "conduct-managed/mutants", id, "zkir")).filter(name => name.endsWith(".bzkir")).sort();
+    expect(bzkir("replay2_freshness_dropped")).toEqual(["st2_pa.bzkir"]);
+    expect(bzkir("replay2_prev_root_unchecked")).toEqual(["st2_pa.bzkir", "st2_pd4.bzkir"]);
+    expect(bzkir("replay_clock_unordered")).toEqual(["st_ea.bzkir", "st_pa.bzkir", "st_pd4.bzkir"]);
+  });
+
   it("compiles a mutant of a shared source in the unit it names, from that unit's own sources", () => {
     const sources = (id: string) => readdirSync(join(pkg, "conduct-managed/mutants", id, "source")).sort();
     expect(sources("window_remainder_unchecked")).toEqual(["gadgets.compact", "steps.generated.compact", "verdict_core.compact"]);

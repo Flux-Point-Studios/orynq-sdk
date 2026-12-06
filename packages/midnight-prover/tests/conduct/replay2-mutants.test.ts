@@ -16,7 +16,7 @@ import {
 } from "./replay2.js";
 import { SALT } from "./steps2.js";
 
-interface Mutant { readonly id: string; readonly file: string; readonly unit?: string; readonly zkir?: true; readonly find: string }
+interface Mutant { readonly id: string; readonly file: string; readonly unit?: string; readonly zkir?: true; readonly zkirCircuits?: readonly string[]; readonly find: string }
 const MUTANTS: readonly Mutant[] = JSON.parse(readFileSync(resolve(import.meta.dirname, "../../circuits/conduct/mutants.json"), "utf8"));
 const STATE = readFileSync(resolve(import.meta.dirname, "../../onchain/conduct-v2/state.compact"), "utf8");
 const editOf = (m: Mutant) => ({ from: STATE.indexOf(m.find), to: STATE.indexOf(m.find) + m.find.length });
@@ -133,6 +133,14 @@ describe("the replay2 discrimination mutants are killed, with the compiled unit 
   it("names a kill for exactly the replay2 mutants in mutants.json", () => {
     expect(MUTANTS.filter(m => m.unit === "replay2").map(m => m.id).sort()).toEqual([...REPLAY2_MUTANTS].sort());
     expect([...new Set(ZKIR_KILLS.map(([id]) => id))].sort()).toEqual(MUTANTS.filter(m => m.unit === "replay2" && m.zkir && KILLABLE.includes(m.id)).map(m => m.id).sort());
+  });
+
+  // compile-conduct mock-compiles a mutant that names "zkirCircuits" in those circuits alone, so they must be exactly the
+  // circuits its ZKIR kills run.
+  it("names for each mutant checked at ZKIR exactly the circuits its ZKIR kills run", async () => {
+    const run = new Map<string, Set<string>>();
+    for (const [id, , c] of ZKIR_KILLS) run.set(id, (run.get(id) ?? new Set()).add((await c.poise(REPLAY2_UNIT)).last.circuit));
+    for (const m of MUTANTS.filter(x => x.unit === "replay2" && x.zkir)) expect([...m.zkirCircuits ?? []].sort(), m.id).toEqual([...run.get(m.id) ?? []].sort());
   });
 
   it.each(Object.entries(REPLAY2_CASES).flatMap(([label, c]) => c.kills.map(id => [id, label, c] as const)))("%s: %s", async (id, _label, c) => {
