@@ -1,10 +1,11 @@
-// The PoAC rehearsal's synthetic mandate and its one guarded payment: a real MandateGuard enforces the payment, its
-// sink records the guard event in a process trace, and the trace event is opened as a replay step. The values fit
-// the replay's step profiles, which open one-digit timestamps and amounts.
+// The PoAC rehearsal's synthetic mandate, its guarded payments and the replay checkpoints that pin them: a real
+// MandateGuard enforces each payment, its sink records the guard event in one process trace, and each trace event is
+// opened as a replay step. The values fit the replay's step profiles, which open one-digit timestamps and amounts.
 import {
-  buildAllowlistRoot, MandateGuard, MemoryGuardLog, processTraceSink, type GuardDecision, type GuardEvent, type MandateV1, type PaymentAction,
+  buildAllowlistRoot, conductCheckpointRoot, MandateGuard, MemoryGuardLog, processTraceSink, type ConductCheckpointV1,
+  type GuardDecision, type GuardEvent, type MandateV1, type PaymentAction,
 } from "@fluxpointstudios/orynq-sdk-conduct";
-import { stepOpeningOf, type StepOpening, type StepWorld } from "@fluxpointstudios/orynq-sdk-midnight-prover/conduct-replay";
+import { stepOpeningOf, type ReplayCheckpoint, type StepOpening, type StepWorld } from "@fluxpointstudios/orynq-sdk-midnight-prover/conduct-replay";
 import { addSpan, createTrace, type TraceEvent } from "@fluxpointstudios/orynq-sdk-process-trace";
 
 const COUNTERPARTIES = ["acme", "beta", "cafe"];
@@ -30,28 +31,49 @@ export interface GuardedPayment {
   readonly opening: StepOpening;
 }
 
-/** A payment of 4 USD to acme at time 2, enforced under `world` by a fresh guard and traced from trace sequence 0. */
-export async function guardedPayment(world: StepWorld): Promise<GuardedPayment> {
-  const action: PaymentAction = { kind: "payment", asset: "USD", amount: 4n, counterparty: "acme", timestamp: 2n };
+// midnight-prover's "cumulative" replay case: 4 USD to acme at 2 and 5 at 3 are approved, and 1 more at 3 is denied
+// over the cap (verdict 4).
+const PAYMENTS: readonly PaymentAction[] = [
+  { kind: "payment", asset: "USD", amount: 4n, counterparty: "acme", timestamp: 2n },
+  { kind: "payment", asset: "USD", amount: 5n, counterparty: "acme", timestamp: 3n },
+  { kind: "payment", asset: "USD", amount: 1n, counterparty: "acme", timestamp: 3n },
+];
+
+/** The rehearsal's payments, enforced in order under `world` by one fresh guard at each payment's own time and traced from trace sequence 0. */
+export async function guardedPayments(world: StepWorld): Promise<{ guardRunId: string; payments: GuardedPayment[] }> {
   const run = await createTrace({ agentId: "conduct-preprod" });
   run.nextSeq = 0;
   const sink = processTraceSink(run, addSpan(run, { name: "guard" }).id, "private");
   const log = new MemoryGuardLog();
-  const traced: { guardEvent: GuardEvent; event: TraceEvent; rollBefore: string }[] = [];
+  let traced: { guardEvent: GuardEvent; event: TraceEvent; rollBefore: string } | undefined;
+  let clock = 0n;
   const guard = new MandateGuard({
     mandate: world.mandate, counterpartyAllowlist: world.counterparties, ...(world.egress === undefined ? {} : { egressAllowlist: world.egress }),
-    history: "fresh", now: () => action.timestamp,
+    history: "fresh", now: () => clock,
     onEvent: async (guardEvent, previous) => {
       const head = log.append(guardEvent, previous);
       const rollBefore = run.rollingHash;
-      traced.push({ guardEvent, event: await sink(guardEvent), rollBefore });
+      traced = { guardEvent, event: await sink(guardEvent), rollBefore };
       return head;
     },
   });
-  const priorSpent = guard.spentInWindow(action.timestamp);
-  const decision = await guard.enforceAsync(action);
-  if (!decision.allowed) throw new Error("the guard refused the synthetic payment");
-  if (traced.length !== 1) throw new Error(`the guard recorded ${traced.length} events for the synthetic payment`);
-  const [{ guardEvent, event, rollBefore }] = traced as [(typeof traced)[number]];
-  return { action, decision, guardEvent, rollBefore, rollAfter: run.rollingHash, opening: stepOpeningOf({ action, event, rollBefore, priorSpent }, world) };
+  const payments: GuardedPayment[] = [];
+  for (const action of PAYMENTS) {
+    clock = action.timestamp;
+    traced = undefined;
+    const priorSpent = guard.spentInWindow(action.timestamp);
+    const decision = await guard.enforceAsync(action);
+    if (traced === undefined) throw new Error("the guard recorded no event for a synthetic payment");
+    const { guardEvent, event, rollBefore } = traced;
+    payments.push({ action, decision, guardEvent, rollBefore, rollAfter: run.rollingHash, opening: stepOpeningOf({ action, event, rollBefore, priorSpent }, world) });
+  }
+  return { guardRunId: run.id, payments };
 }
+
+/** The labels the rehearsal's checkpoints carry beside their chain fields: preprod, the rehearsal provider and no measurement. */
+export const rehearsalCheckpoint = (fields: Omit<ConductCheckpointV1, "network" | "provider" | "measurementDigest">): ConductCheckpointV1 =>
+  ({ network: "preprod", provider: "orynq-conduct-rehearsal", measurementDigest: "00".repeat(32), ...fields });
+
+/** The replay checkpoint that follows `previous` in its mandate's chain, from its end cursor, pinning `targets`. */
+export const followingCheckpoint = (atoms: Uint8Array, previous: ConductCheckpointV1, targets: readonly Uint8Array[]): ReplayCheckpoint =>
+  ({ atoms, height: previous.height + 1n, predecessor: conductCheckpointRoot(previous), start: previous.end, targets });
